@@ -1,0 +1,64 @@
+\section{Arquitetura Multicore e Execução}
+\label{sec:multicore}
+
+A evolução do processador simulado de uma arquitetura estritamente sequencial monoprocessada para uma organização \textit{multicore} exigiu uma reformulação estrutural de suas camadas fundamentais de hardware e abstração de software. Esta seção descreve a refatoração da Unidade de Controle (UC), a introdução do barramento de memória lógica (\texttt{IMemory}), a modelagem dos núcleos físicos (\texttt{Core}), a estrutura do Bloco de Controle de Processo (\texttt{PCB}) e o motor do simulador dirigido por eventos em thread única.
+
+\subsection{Desacoplamento da Unidade de Controle e Interface de Memória Lógica}
+Na implementação legada, a Unidade de Controle embutia um deslocamento físico fixo de $512$ palavras (\texttt{OS\_RESERVED\_MEM}) em todas as instruções de transferência (\texttt{LOAD}/\texttt{STORE}) e desvios (\texttt{BEQ}/\texttt{JUMP}). Esse acoplamento direto violava o princípio do isolamento de memória e impedia a coexistência de múltiplos processos com espaços de endereçamento independentes.
+
+Para sanar essa limitação, introduziu-se a interface abstrata \texttt{IMemory}, cujo contrato define operações de leitura e escrita operando puramente sobre endereços lógicos ($0\text{x}0000 \dots 0\text{xFFFF}$):
+\begin{align}
+    \text{read}(\text{logicalAddress}, \&\text{cycles}) &\rightarrow \text{uint16\_t} \\
+    \text{write}(\text{logicalAddress}, \text{value}, \&\text{cycles}) &\rightarrow \text{void}
+\end{align}
+
+A Unidade de Controle foi integralmente refatorada:
+\begin{enumerate}
+    \item \textbf{Eliminação de Deslocamentos Físicos:} Toda instrução agora referencia endereços lógicos relativos à base zero do processo. O Program Counter (\texttt{PC}) inicia em $0\text{x}0000$, correspondendo à primeira instrução lógica do executável.
+    \item \textbf{Cálculo Dinâmico de Custo Temporal:} Foram expurgadas todas as variáveis globais da UC (como \texttt{instExecutadas} e \texttt{clockGlobal}). O método \texttt{step()} passou a devolver diretamente a latência em ciclos consumida pela instrução executada. A etapa de busca (\textit{Fetch}) consome $1$ ciclo de memória, enquanto instruções de carga e armazenamento somam $1$ ciclo adicional (totalizando $2$ ciclos), preservando a fidelidade temporal do hardware RISC.
+\end{enumerate}
+
+\subsection{Estrutura do Bloco de Controle de Processo (PCB)}
+O suporte à multiprogramação preemptiva exige a preservação atômica do estado de cada tarefa. A estrutura \texttt{PCB} foi desenhada para concentrar:
+\begin{itemize}
+    \item \textbf{Contexto de Hardware (\texttt{CPUContext}):} Vetor estático dos registradores gerais ($R0 \dots R7$), o Program Counter (\texttt{PC}), o Instruction Register (\texttt{IR}) e a flag indicadora de \texttt{HALT}.
+    \item \textbf{Estado do Processo:} Representado pela máquina de estados finitos $\mathcal{S} = \{\text{NOVO}, \text{PRONTO}, \text{EXECUTANDO}, \text{BLOQUEADO}, \text{TERMINADO}\}$.
+    \item \textbf{Mapeamento de Memória:} Instância da tabela de páginas (\texttt{PageTable}), permitindo à Unidade de Gerenciamento de Memória (MMU) traduzir blocos lógicos para quadros físicos na memória principal.
+    \item \textbf{Métricas e Escalonamento:} Prioridade estática, estimativa de \textit{burst}, instantes de chegada ($t_{chegada}$), primeira execução ($t_{primeira}$), término ($t_{termino}$), ciclos úteis de CPU ($T_{cpu}$) e contador de trocas de contexto sofridas ($N_{trocas}$).
+\end{itemize}
+
+\subsection{Unidade de Processamento: O Núcleo (\texttt{Core})}
+Cada núcleo do processador é modelado pela classe \texttt{Core}, composta por:
+\begin{enumerate}
+    \item Uma instância dedicada da \texttt{CPU} (RegisterBank, ULA e UC refatorada);
+    \item Um relógio local independente (\texttt{relogioLocal}), medido em ciclos de clock;
+    \item Ponteiro para o \texttt{PCB} atualmente alocado;
+    \item Rastreamento do último PID executado, viabilizando a validação da cobrança de chaveamento de contexto;
+    \item Contadores locais de instruções executadas, ciclos ocupados e ciclos gastos em troca de contexto.
+\end{enumerate}
+
+As operações centrais do núcleo seguem uma semântica rigorosa:
+\begin{itemize}
+    \item \textbf{\texttt{load(pcb, ctxCost)}:} Caso haja substituição de processo ($\text{ultimoPid} \neq \text{pcb.pid}$), o custo de penalidade de troca (\texttt{ctxCost}) é faturado no relógio local e nos ciclos de troca. Restaura o \texttt{CPUContext} no banco de registradores da CPU e marca o processo como \texttt{EXECUTANDO}. Caso o escalonador reatribua o mesmo processo (após expiração de quantum sem alternância de tarefa), nenhuma sobrecarga temporal é cobrada.
+    \item \textbf{\texttt{unload()}:} Salva o estado dos registradores e a flag de parada de volta no \texttt{PCB}. Se o processo atingiu a instrução \texttt{HALT}, seu estado transita para \texttt{TERMINADO}; caso contrário, retorna ao estado \texttt{PRONTO}.
+    \item \textbf{\texttt{step()}:} Executa uma instrução da memória do processo, avançando o relógio local e acumulando ciclos úteis tanto no núcleo quanto no \texttt{PCB}.
+\end{itemize}
+
+\subsection{Motor de Simulação Dirigido por Eventos (Thread Única)}
+A execução concorrente de múltiplos núcleos foi implementada através de um laço determinístico dirigido por eventos em thread única (\texttt{Simulator}). A escolha arquitetural por simulação determinística evita condições de corrida não reprodutíveis e viabiliza a auditoria exata do tempo de execução.
+
+A política de despacho temporal opera sob a seguinte regra invariante:
+\begin{equation}
+    c^* = \arg\min_{c \in \mathcal{C}} \left( \text{Core}_c.\text{relogioLocal} \right), \quad \text{com desempate por menor } c
+\end{equation}
+
+A cada iteração:
+\begin{enumerate}
+    \item Identifica-se o núcleo $c^*$ cujo relógio local é mínimo.
+    \item Processos com $t_{chegada} \le \text{Core}_{c^*}.\text{relogioLocal}$ ingressam na fila global de prontos do \texttt{Scheduler}.
+    \item Se o núcleo estiver ocioso, consulta o escalonador via \texttt{pickNext(coreId, now)}. Caso a fila esteja vazia e haja chegadas futuras, o núcleo avança temporalmente para sincronizar com o próximo evento.
+    \item O núcleo executa uma instrução (\texttt{step()}). Se a instrução for \texttt{HALT}, o processo conclui e é descarregado.
+    \item Em modo preemptivo, se o acumulador de quantum do núcleo atingir o limite configurado ($\text{quantumRestante} \ge Q$), invoca-se \texttt{Scheduler::onQuantumExpired(pcb, now)}, devolvendo a tarefa à fila de prontos.
+    \item O laço encerra deterministicamente quando todas as chegadas foram processadas, a fila de prontos esvazia e todos os núcleos físicos tornam-se ociosos.
+\end{enumerate}
+

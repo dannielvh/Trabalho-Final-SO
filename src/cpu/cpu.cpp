@@ -2,7 +2,7 @@
 #include <iostream>
 
 // ----------------------------------------------------------------------------
-// Construtor e Controle Básico da CPU
+// Construtor e Inicialização
 // ----------------------------------------------------------------------------
 CPU::CPU() {
     reset();
@@ -10,8 +10,8 @@ CPU::CPU() {
 
 void CPU::reset() {
     regBank.reset();
-    regBank.setPC(OS_RESERVED_MEM); // Inicia apontando para o início da área do job na RAM
-    controlUnit.reset();            // Limpa a flag de HALT da UC
+    regBank.setPC(0x0000); // Endereço lógico inicial padrão de um processo
+    controlUnit.reset();
 }
 
 void CPU::setPC(uint16_t startAddress) {
@@ -22,6 +22,39 @@ bool CPU::isHalted() const {
     return controlUnit.isHalted();
 }
 
+void CPU::setMemory(IMemory* mem) {
+    controlUnit.setMemory(mem);
+}
+
+IMemory* CPU::getMemory() const {
+    return controlUnit.getMemory();
+}
+
+// ----------------------------------------------------------------------------
+// Execução do Ciclo de Instrução
+// ----------------------------------------------------------------------------
+uint32_t CPU::step(IMemory& memory) {
+    return controlUnit.step(regBank, ula, memory);
+}
+
+uint32_t CPU::step() {
+    return controlUnit.step(regBank, ula);
+}
+
+// ----------------------------------------------------------------------------
+// Troca de Contexto de Hardware
+// ----------------------------------------------------------------------------
+CPUContext CPU::getContext() const {
+    return regBank.getContext();
+}
+
+void CPU::setContext(const CPUContext& ctx) {
+    regBank.setContext(ctx);
+}
+
+// ----------------------------------------------------------------------------
+// Acessores e Impressão
+// ----------------------------------------------------------------------------
 RegisterBank& CPU::getRegisterBank() {
     return regBank;
 }
@@ -46,22 +79,6 @@ const ControlUnit& CPU::getControlUnit() const {
     return controlUnit;
 }
 
-// ----------------------------------------------------------------------------
-// Ciclo de Instrução (Busca -> Decodificação -> Execução)
-// ----------------------------------------------------------------------------
-// A CPU não implementa mais o ciclo de instrução por conta própria: ela
-// apenas repassa suas duas dependências internas (regBank e ula) para a
-// Unidade de Controle, que é quem efetivamente busca a instrução na RAM
-// (via LerMemoria), atualiza PC/IR, decodifica os campos por mascaramento
-// de bits e executa a operação (aritmética/lógica via ULA, LOAD/STORE via
-// interface de memória, ou desvio de fluxo/HALT diretamente sobre o PC).
-void CPU::step() {
-    controlUnit.step(regBank, ula);
-}
-
-// ----------------------------------------------------------------------------
-// Impressão do Estado da CPU
-// ----------------------------------------------------------------------------
 void CPU::imprimirEstado(std::ostream& out) const {
     regBank.imprimirEstado(out);
 }

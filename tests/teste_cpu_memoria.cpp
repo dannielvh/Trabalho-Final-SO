@@ -1,30 +1,31 @@
 #include "../src/cpu/cpu.hpp"
-#include "../src/memory.hpp"
+#include "../src/process_memory.hpp"
 #include <cassert>
 #include <iostream>
+#include <memory>
 
 using namespace std;
 
-// Monta o exemplo da sessão 4 do PDF - CICLO DE EXECUÇÃO EM LOTE
-// restringe o teste apenas a integração CPU <-> Memoria.
-void carregarJobSoma(uint16_t base, uint16_t a, uint16_t b) {
-    EscreverMemoria(base + 0, 0x100A); // LOAD  R0, [10]
-    EscreverMemoria(base + 1, 0x110B); // LOAD  R1, [11]
-    EscreverMemoria(base + 2, 0x2201); // ADD   R2, R0, R1
-    EscreverMemoria(base + 3, 0x320C); // STORE R2, [12]
-    EscreverMemoria(base + 4, 0xF000); // HALT
+// Monta o exemplo da sessao 4 do PDF - CICLO DE EXECUCAO
+void carregarJobSoma(ProcessMemory& mem, uint16_t a, uint16_t b) {
+    mem.write(0, 0x100A); // LOAD  R0, [10]
+    mem.write(1, 0x110B); // LOAD  R1, [11]
+    mem.write(2, 0x2201); // ADD   R2, R0, R1
+    mem.write(3, 0x320C); // STORE R2, [12]
+    mem.write(4, 0xF000); // HALT
 
-    EscreverMemoria(base + 10, a); // variavel A
-    EscreverMemoria(base + 11, b); // variavel B
-    EscreverMemoria(base + 12, 0); // variavel C (inicia em zero)
+    mem.write(10, a); // variavel A
+    mem.write(11, b); // variavel B
+    mem.write(12, 0); // variavel C (inicia em zero)
 }
 
 void testeCpuLeEEscreveNaRamCorretamente() {
-    uint16_t base = OS_RESERVED_MEM;
-    carregarJobSoma(base, 5, 7);
+    ProcessMemory mem(256);
+    carregarJobSoma(mem, 5, 7);
 
     CPU cpu;
-    cpu.setPC(base);
+    cpu.setMemory(&mem);
+    cpu.setPC(0);
 
     int passos = 0;
     while (!cpu.isHalted()) {
@@ -33,49 +34,49 @@ void testeCpuLeEEscreveNaRamCorretamente() {
         assert(passos < 100 && "CPU nao parou - possivel loop infinito");
     }
 
-    // CPU leu A e B, somou e escreveu C corretamente, e guardou no endereço correto.
-    assert(LerMemoria(base + 12) == 12);
+    // CPU leu A e B, somou e escreveu C corretamente, e guardou no endereco correto
+    assert(mem.read(12) == 12);
     cout << "OK: CPU calcula e grava o resultado corretamente na RAM (5+7=12)\n";
 }
 
 void testeCpuRespeitaEnderecoRelativoAoJob() {
-
-    // Testa outra base pra ver se a CPU respeita o endereço relativo ao job
-    // e nao vaza pra fora do endereço especificado.
-
-    uint16_t base = OS_RESERVED_MEM;
-    carregarJobSoma(base, 100, 23);
+    ProcessMemory mem(256);
+    carregarJobSoma(mem, 100, 23);
 
     CPU cpu;
-    cpu.setPC(base);
+    cpu.setMemory(&mem);
+    cpu.setPC(0);
+
     while (!cpu.isHalted()) cpu.step();
 
-    assert(LerMemoria(base + 12) == 123);
-    cout << "OK: enderecamento relativo ao job funciona com outros valores de A e B\n";
+    assert(mem.read(12) == 123);
+    cout << "OK: enderecamento logico funciona com outros valores de A e B\n";
 }
 
 void testeCpuNaoEscreveForaDoEsperado() {
-    // Garante que o STORE so mexeu no endereco de destino
-    uint16_t base = OS_RESERVED_MEM;
-    EscreverMemoria(base + 13, 0xDEAD); // sentinela antes de rodar o job
-    carregarJobSoma(base, 1, 1);
+    ProcessMemory mem(256);
+    mem.write(13, 0xDEAD); // sentinela antes de rodar o job
+    carregarJobSoma(mem, 1, 1);
 
     CPU cpu;
-    cpu.setPC(base);
+    cpu.setMemory(&mem);
+    cpu.setPC(0);
+
     while (!cpu.isHalted()) cpu.step();
 
-    assert(LerMemoria(base + 12) == 2);
-    assert(LerMemoria(base + 13) == 0xDEAD); // sentinela intacta
+    assert(mem.read(12) == 2);
+    assert(mem.read(13) == 0xDEAD); // sentinela intacta
     cout << "OK: STORE nao escreve fora do endereco de destino\n";
 }
 
 void testeOpcodeInvalidoLancaExcecao() {
-    uint16_t base = OS_RESERVED_MEM;
-    EscreverMemoria(base + 0, 0x9000); // 0x9
-    EscreverMemoria(base + 1, 0xF000); // HALT
+    ProcessMemory mem(256);
+    mem.write(0, 0x9000); // 0x9 opcode invalido
+    mem.write(1, 0xF000); // HALT
 
     CPU cpu;
-    cpu.setPC(base);
+    cpu.setMemory(&mem);
+    cpu.setPC(0);
 
     bool lancou = false;
     try {
