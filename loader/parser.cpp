@@ -1,10 +1,43 @@
 #include "parser.hpp"
 #include "clock_core.hpp"
 #include "metrics.hpp"
-#include <fstream>
-#include <sstream>
-#include <iostream>
+
 #include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <sstream>
+#include <stdexcept>
+
+namespace {
+
+std::string trim(std::string value) {
+    const auto first = std::find_if_not(value.begin(), value.end(),
+        [](unsigned char ch) { return std::isspace(ch) != 0; });
+    value.erase(value.begin(), first);
+    const auto last = std::find_if_not(value.rbegin(), value.rend(),
+        [](unsigned char ch) { return std::isspace(ch) != 0; }).base();
+    value.erase(last, value.end());
+    return value;
+}
+
+std::string lowercase(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(),
+        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return value;
+}
+
+uint16_t parseHexWord(const std::string& token) {
+    size_t consumed = 0;
+    const unsigned long value = std::stoul(token, &consumed, 16);
+    if (consumed != token.size() || value > std::numeric_limits<uint16_t>::max()) {
+        throw std::out_of_range("valor fora do intervalo de 16 bits");
+    }
+    return static_cast<uint16_t>(value);
+}
+
+} // namespace
 
 bool JobParser::carregarArquivo(const std::string& caminho, JobData& outJob) {
     std::ifstream arquivo(caminho);
@@ -13,92 +46,127 @@ bool JobParser::carregarArquivo(const std::string& caminho, JobData& outJob) {
         return false;
     }
 
+    outJob = JobData{};
     outJob.nomeArquivo = caminho;
-    outJob.instrucoes.clear();
-    outJob.variaveis.clear();
-
-    std::string linha;
     bool inDataSection = false;
+    bool burstDeclarado = false;
+    bool prioridadeDeclarada = false;
+    size_t numeroLinha = 0;
+    std::string linha;
 
     while (std::getline(arquivo, linha)) {
-        // Remove comentarios (tudo a partir de //)
-        size_t posComentario = linha.find("//");
-        if (posComentario != std::string::npos) {
-            linha = linha.substr(0, posComentario);
+        ++numeroLinha;
+        const size_t comentarioCpp = linha.find("//");
+        const size_t comentarioShell = linha.find('#');
+        size_t comentario = std::string::npos;
+        if (comentarioCpp != std::string::npos) comentario = comentarioCpp;
+        if (comentarioShell != std::string::npos &&
+            (comentario == std::string::npos || comentarioShell < comentario)) {
+            comentario = comentarioShell;
         }
+        if (comentario != std::string::npos) linha.erase(comentario);
+        linha = trim(linha);
+        if (linha.empty()) continue;
 
-        // Limpa espacos em branco nas pontas
-        linha.erase(linha.begin(), std::find_if(linha.begin(), linha.end(), [](unsigned char ch) { return !std::isspace(ch); }));
-        linha.erase(std::find_if(linha.rbegin(), linha.rend(), [](unsigned char ch) { return !std::isspace(ch); }).base(), linha.end());
+        std::istringstream tokens(linha);
+        std::string primeiro;
+        tokens >> primeiro;
+        const std::string diretiva = lowercase(primeiro);
 
-        if (linha.empty()) {
-            continue;
-        }
-
-        // Permite separacao explicita de variaveis se o grupo adotar a convencao .data / .text
-        if (linha == ".data" || linha == ".DATA") {
+        if (diretiva == ".data") {
             inDataSection = true;
             continue;
-        } else if (linha == ".text" || linha == ".TEXT") {
+        }
+        if (diretiva == ".text") {
             inDataSection = false;
             continue;
         }
 
-        if (!inDataSection) {
-            // Le a instrucao (esperado um valor em Hexadecimal)
-            try {
-                uint16_t inst = static_cast<uint16_t>(std::stoul(linha, nullptr, 16));
-                outJob.instrucoes.push_back(inst);
-            } catch (const std::exception& e) {
-                std::cerr << "[JobParser] Erro ao converter instrucao no arquivo " << caminho << ": " << linha << std::endl;
+        if (diretiva == ".priority" || diretiva == ".burst") {
+            std::string valor;
+            std::string extra;
+            if (!(tokens >> valor) || (tokens >> extra)) {
+                std::cerr << "[JobParser] Diretiva invalida na linha " << numeroLinha
+                          << " de " << caminho << ": " << linha << std::endl;
                 return false;
             }
-        } else {
-            // Para as variaveis, assumimos o formato "endereco_relativo valor" ou apenas "valor"
-            std::stringstream ss(linha);
-            std::string part1, part2;
-            ss >> part1;
-            
             try {
-                if (ss >> part2) {
-                    // Possui endereco e valor
-                    uint16_t addr = static_cast<uint16_t>(std::stoul(part1, nullptr, 16));
-                    uint16_t val  = static_cast<uint16_t>(std::stoul(part2, nullptr, 16));
-                    outJob.variaveis.push_back({addr, val});
+                size_t consumed = 0;
+                if (diretiva == ".priority") {
+                    if (prioridadeDeclarada) throw std::invalid_argument("diretiva duplicada");
+                    const long parsed = std::stol(valor, &consumed, 10);
+                    if (consumed != valor.size() || parsed < std::numeric_limits<int>::min() ||
+                        parsed > std::numeric_limits<int>::max()) {
+                        throw std::out_of_range("prioridade fora do intervalo de int");
+                    }
+                    outJob.prioridade = static_cast<int>(parsed);
+                    prioridadeDeclarada = true;
                 } else {
-                    // Possui so o valor: aloca no espaco seguro apos as instrucoes
-                    // para evitar colisao com a memoria de codigo em 512
-                    uint16_t val  = static_cast<uint16_t>(std::stoul(part1, nullptr, 16));
-                    uint16_t addr = static_cast<uint16_t>(outJob.instrucoes.size() + outJob.variaveis.size());
-                    outJob.variaveis.push_back({addr, val});
+                    if (burstDeclarado) throw std::invalid_argument("diretiva duplicada");
+                    const unsigned long parsed = std::stoul(valor, &consumed, 10);
+                    if (consumed != valor.size() || parsed == 0 ||
+                        parsed > std::numeric_limits<uint32_t>::max()) {
+                        throw std::out_of_range("burst deve ser positivo e caber em uint32_t");
+                    }
+                    outJob.burst = static_cast<uint32_t>(parsed);
+                    burstDeclarado = true;
                 }
             } catch (const std::exception& e) {
-                std::cerr << "[JobParser] Erro ao converter variavel no arquivo " << caminho << ": " << linha << std::endl;
+                std::cerr << "[JobParser] Metadado invalido na linha " << numeroLinha
+                          << " de " << caminho << ": " << e.what() << std::endl;
                 return false;
             }
+            continue;
+        }
+
+        try {
+            if (!inDataSection) {
+                if (outJob.instrucoes.size() >= 256) {
+                    throw std::out_of_range("o programa excede o limite de 256 palavras");
+                }
+                outJob.instrucoes.push_back(parseHexWord(primeiro));
+                std::string extra;
+                if (tokens >> extra) throw std::invalid_argument("conteudo extra apos instrucao");
+            } else {
+                std::string segundo;
+                std::string extra;
+                if (!(tokens >> segundo)) {
+                    const uint16_t valor = parseHexWord(primeiro);
+                    const size_t endereco = outJob.instrucoes.size() + outJob.variaveis.size();
+                    if (endereco >= 256) throw std::out_of_range("dados excedem o espaco logico");
+                    outJob.variaveis.push_back({static_cast<uint16_t>(endereco), valor});
+                } else {
+                    const uint16_t endereco = parseHexWord(primeiro);
+                    const uint16_t valor = parseHexWord(segundo);
+                    if (endereco >= 256) throw std::out_of_range("endereco de dado fora de 0x00..0xFF");
+                    outJob.variaveis.push_back({endereco, valor});
+                    if (tokens >> extra) throw std::invalid_argument("conteudo extra apos dado");
+                }
+            }
+        } catch (const std::exception& e) {
+            std::cerr << "[JobParser] Erro na linha " << numeroLinha << " de " << caminho
+                      << ": " << e.what() << " (" << linha << ")" << std::endl;
+            return false;
         }
     }
-    
-    arquivo.close();
+
+    if (outJob.instrucoes.empty()) {
+        std::cerr << "[JobParser] Job sem instrucoes: " << caminho << std::endl;
+        return false;
+    }
+    if (!burstDeclarado) {
+        outJob.burst = static_cast<uint32_t>(outJob.instrucoes.size());
+    }
     return true;
 }
 
 int JobParser::lerDisco(uint16_t dadoBuscado, const std::vector<uint16_t>& disco) {
-    // Simula a busca sequencial no disco
-    // Cada setor lido adiciona uma penalidade de 50 ciclos de clock
     int setoresPercorridos = 0;
-    
     for (uint16_t dado : disco) {
-        setoresPercorridos++;
-        if (dado == dadoBuscado) {
-            break; // Dado encontrado
-        }
+        ++setoresPercorridos;
+        if (dado == dadoBuscado) break;
     }
-    
-    // Registra a latência e o acesso no motor de relógio e na telemetria
     ClockCore::tickDisco(setoresPercorridos);
     MetricsTracker::registrarAcessoDisco();
-
-    // Retorna o total de ciclos gastos na operacao
     return setoresPercorridos * 50;
 }

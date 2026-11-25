@@ -6,12 +6,11 @@
 #include <vector>
 
 /**
- * JobParser - Leitura de arquivos de jobs em lote (.txt) e simulação de latência de Disco
- * Integrante responsável: Integrante 5
+ * JobParser - Leitura de instrucoes, dados e metadados dos jobs.
  */
 class JobParser {
 public:
-    // Carrega um arquivo de texto (.txt), ignora comentários e espaços, e extrai instruções/dados
+    // Le .priority e .burst, instrucoes hexadecimais e a secao .data.
     static bool carregarArquivo(const std::string& caminho, JobData& outJob);
 
     // Simula a leitura sequencial em disco com penalidade de 50 clocks por setor percorrido
