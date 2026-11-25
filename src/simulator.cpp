@@ -38,6 +38,7 @@ void Simulator::processarChegadas(uint32_t clockAtual) {
 }
 
 void Simulator::run() {
+    trace.clear();
     // Ordena processos futuros por instante de chegada (empate por PID)
     std::sort(chegadasFuturas.begin(), chegadasFuturas.end(),
               [](const std::shared_ptr<PCB>& a, const std::shared_ptr<PCB>& b) {
@@ -130,7 +131,13 @@ void Simulator::run() {
         }
 
         // 3. Executa um ciclo de instrução
+        const auto process = core.getPcbAtual();
+        const uint32_t startCycle = core.getRelogioLocal();
         uint32_t stepCost = core.step();
+        if (process != nullptr && stepCost > 0) {
+            trace.push_back({core.getId(), process->pid, process->nome,
+                             startCycle, core.getRelogioLocal()});
+        }
         quantumExecutado[coreId] += stepCost;
 
         // 4. Se o processo encontrou HALT, descarrega
@@ -192,5 +199,9 @@ uint32_t Simulator::getTotalCiclosTroca() const {
         total += c.getCiclosTroca();
     }
     return total;
+}
+
+const std::vector<TraceEvent>& Simulator::getTrace() const {
+    return trace;
 }
 

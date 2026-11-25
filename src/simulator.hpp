@@ -7,7 +7,18 @@
 #include <vector>
 #include <deque>
 #include <memory>
+#include <cstddef>
 #include <cstdint>
+#include <string>
+
+/** Intervalo de execução de um processo em um núcleo (fim exclusivo). */
+struct TraceEvent {
+    int coreId = -1;
+    int pid = -1;
+    std::string jobName;
+    uint32_t startCycle = 0;
+    uint32_t endCycle = 0;
+};
 
 /**
  * Configuração global do simulador
@@ -18,6 +29,9 @@ struct SimulatorConfig {
     bool preemptive = false;                 ///< Modo preemptivo (-preemptive / -nonpreemptive)
     uint32_t quantum = 10;                   ///< Tamanho do quantum em ciclos (-quantum Q)
     uint32_t ctxCost = 0;                    ///< Custo em ciclos de troca de contexto (-ctx-cost C)
+    size_t frames = 0;                       ///< Quadros físicos solicitados (-frames N; backend de B)
+    uint8_t offsetBits = 8;                  ///< Bits de offset (-offset-bits N; backend de B)
+    std::string replacement = "fifo";        ///< Política solicitada (-repl fifo|lru; backend de B)
 };
 
 /**
@@ -43,6 +57,7 @@ private:
     std::vector<std::shared_ptr<PCB>> todosProcessos;
     std::deque<std::shared_ptr<PCB>> chegadasFuturas;
     std::vector<uint32_t> quantumExecutado;
+    std::vector<TraceEvent> trace;
 
     void processarChegadas(uint32_t clockAtual);
     int escolherNucleoMenorRelogio() const;
@@ -78,6 +93,9 @@ public:
 
     /** Total de ciclos de troca de contexto somados de todos os núcleos */
     uint32_t getTotalCiclosTroca() const;
+
+    /** Trace bruto, um intervalo para cada instrução executada. */
+    const std::vector<TraceEvent>& getTrace() const;
 };
 
 #endif // SIMULATOR_HPP

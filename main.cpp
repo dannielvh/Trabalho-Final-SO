@@ -1,173 +1,257 @@
-#include "src/simulator.hpp"
+#include "src/metrics_collector.hpp"
 #include "src/process_memory.hpp"
 #include "loader/parser.hpp"
-#include "loader/clock_core.hpp"
-#include "loader/reporter.hpp"
-#include "loader/metrics.hpp"
-#include <iostream>
-#include <vector>
-#include <string>
+
+#include <algorithm>
+#include <chrono>
+#include <cctype>
+#include <cstdlib>
 #include <iomanip>
-#include <sstream>
+#include <iostream>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+struct CliOptions {
+    SimulatorConfig config;
+    std::vector<std::string> jobs;
+    std::string outputCsv = "results.csv";
+    std::string experiment = "manual";
+    std::string workload;
+};
+
+uint32_t parseUnsigned(const std::string& value, const std::string& option) {
+    if (value.empty() || value.front() == '-') {
+        throw std::invalid_argument("valor invalido para " + option + ": " + value);
+    }
+    size_t consumed = 0;
+    const unsigned long parsed = std::stoul(value, &consumed, 10);
+    if (consumed != value.size() || parsed > UINT32_MAX) {
+        throw std::invalid_argument("valor invalido para " + option + ": " + value);
+    }
+    return static_cast<uint32_t>(parsed);
+}
+
+size_t parseSize(const std::string& value, const std::string& option) {
+    if (value.empty() || value.front() == '-') {
+        throw std::invalid_argument("valor invalido para " + option + ": " + value);
+    }
+    size_t consumed = 0;
+    const unsigned long long parsed = std::stoull(value, &consumed, 10);
+    if (consumed != value.size() || parsed > static_cast<unsigned long long>(std::numeric_limits<size_t>::max())) {
+        throw std::invalid_argument("valor invalido para " + option + ": " + value);
+    }
+    return static_cast<size_t>(parsed);
+}
+
+std::string lowercase(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(),
+        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return value;
+}
+
+void printHelp() {
+    std::cout
+        << "Uso: simulador [opcoes] [--jobs job1.txt [job2.txt ...]]\n\n"
+        << "Opcoes:\n"
+        << "  --cores N                 Quantidade de nucleos (padrao: 1)\n"
+        << "  --sched fcfs|sjn|rr|priority\n"
+        << "  --quantum N               Quantum em ciclos (padrao: 10)\n"
+        << "  --preemptive | --nonpreemptive\n"
+        << "  --frames N                Quadros solicitados ao backend de memoria\n"
+        << "  --offset-bits N           Bits de offset, entre 1 e 8 (padrao: 8)\n"
+        << "  --repl fifo|lru            Politica de substituicao solicitada\n"
+        << "  --ctx-cost N              Penalidade por troca de processo\n"
+        << "  --jobs ARQUIVOS...         Arquivos de jobs (padrao: tests/job1..3)\n"
+        << "  --out CAMINHO              CSV consolidado (padrao: results.csv)\n"
+        << "  --workload NOME            Rotulo usado nos resultados\n"
+        << "  --experiment NOME          Rotulo usado nos resultados\n"
+        << "  --help                     Mostra esta ajuda\n";
+}
+
+CliOptions parseArguments(int argc, char* argv[]) {
+    CliOptions options;
+    bool jobsOptionUsed = false;
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const auto takeValue = [&](const std::string& name) -> std::string {
+            if (i + 1 >= argc || argv[i + 1][0] == '-') {
+                throw std::invalid_argument("faltou valor para " + name);
+            }
+            return argv[++i];
+        };
+
+        if (arg == "--help" || arg == "-h") {
+            printHelp();
+            std::exit(0);
+        } else if (arg == "--cores") {
+            options.config.numCores = parseSize(takeValue(arg), arg);
+            if (options.config.numCores == 0 || options.config.numCores > 64) {
+                throw std::invalid_argument("--cores deve estar entre 1 e 64");
+            }
+        } else if (arg == "--sched") {
+            options.config.policy = Scheduler::parsePolicy(takeValue(arg));
+        } else if (arg == "--quantum") {
+            options.config.quantum = parseUnsigned(takeValue(arg), arg);
+            if (options.config.quantum == 0) throw std::invalid_argument("--quantum deve ser positivo");
+        } else if (arg == "--preemptive") {
+            options.config.preemptive = true;
+        } else if (arg == "--nonpreemptive") {
+            options.config.preemptive = false;
+        } else if (arg == "--ctx-cost") {
+            options.config.ctxCost = parseUnsigned(takeValue(arg), arg);
+        } else if (arg == "--frames") {
+            options.config.frames = parseSize(takeValue(arg), arg);
+            if (options.config.frames == 0) throw std::invalid_argument("--frames deve ser positivo");
+        } else if (arg == "--offset-bits") {
+            const uint32_t bits = parseUnsigned(takeValue(arg), arg);
+            if (bits == 0 || bits > 8) throw std::invalid_argument("--offset-bits deve estar entre 1 e 8");
+            options.config.offsetBits = static_cast<uint8_t>(bits);
+        } else if (arg == "--repl") {
+            options.config.replacement = lowercase(takeValue(arg));
+            if (options.config.replacement != "fifo" && options.config.replacement != "lru") {
+                throw std::invalid_argument("--repl aceita somente fifo ou lru");
+            }
+        } else if (arg == "--out") {
+            options.outputCsv = takeValue(arg);
+        } else if (arg == "--workload") {
+            options.workload = takeValue(arg);
+        } else if (arg == "--experiment") {
+            options.experiment = takeValue(arg);
+        } else if (arg == "--jobs") {
+            jobsOptionUsed = true;
+            const size_t initialSize = options.jobs.size();
+            while (i + 1 < argc && argv[i + 1][0] != '-') options.jobs.emplace_back(argv[++i]);
+            if (options.jobs.size() == initialSize) throw std::invalid_argument("--jobs precisa de ao menos um arquivo");
+        } else if (!arg.empty() && arg[0] != '-') {
+            options.jobs.push_back(arg);
+        } else {
+            throw std::invalid_argument("opcao desconhecida: " + arg);
+        }
+    }
+
+    if (!jobsOptionUsed && options.jobs.empty()) {
+        options.jobs = {"tests/job1_soma.txt", "tests/job2_vetor.txt", "tests/job3_loop.txt"};
+    }
+    if (options.workload.empty()) options.workload = "custom";
+    return options;
+}
+
+std::vector<JobData> readJobs(const std::vector<std::string>& paths) {
+    std::vector<JobData> jobs;
+    jobs.reserve(paths.size());
+    for (const std::string& path : paths) {
+        JobData job;
+        if (!JobParser::carregarArquivo(path, job)) {
+            throw std::runtime_error("falha ao carregar o job: " + path);
+        }
+        job.id = static_cast<int>(jobs.size()) + 1;
+        jobs.push_back(std::move(job));
+    }
+    return jobs;
+}
+
+std::unique_ptr<Simulator> runJobs(const SimulatorConfig& config, const std::vector<JobData>& jobs) {
+    auto simulator = std::make_unique<Simulator>(config);
+    for (size_t i = 0; i < jobs.size(); ++i) {
+        const JobData& job = jobs[i];
+        auto memory = std::make_shared<ProcessMemory>(ProcessMemory::DEFAULT_LOGICAL_SIZE);
+        memory->loadProgram(job.instrucoes, job.variaveis);
+
+        auto pcb = std::make_shared<PCB>(static_cast<int>(i) + 1, job.nomeArquivo);
+        pcb->memoria = std::move(memory);
+        pcb->prioridade = job.prioridade;
+        pcb->burst = job.burst;
+        pcb->instanteChegada = 0;
+        simulator->addProcess(std::move(pcb));
+    }
+    simulator->run();
+    return simulator;
+}
+
+std::string makeRunId() {
+    const auto now = std::chrono::high_resolution_clock::now().time_since_epoch();
+    return "run-" + std::to_string(
+        std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+}
+
+void printSummary(const SimulationMetrics& metrics, const SimulatorConfig& config) {
+    std::cout << "Jobs concluidos: " << metrics.jobsCompleted << '/' << metrics.jobsTotal
+              << " | ciclos totais: " << metrics.totalCycles
+              << " | CPU: " << metrics.cpuCycles
+              << " | troca de contexto: " << metrics.contextSwitchCycles << '\n'
+              << std::fixed << std::setprecision(6)
+              << "Throughput: " << metrics.throughput << " jobs/ciclo"
+              << " | retorno medio: " << metrics.averageTurnaround
+              << " | espera media: " << metrics.averageWaiting
+              << " | resposta media: " << metrics.averageResponse << '\n';
+    for (const auto& core : metrics.cores) {
+        std::cout << "Core " << core.coreId << ": ocupados=" << core.busyCycles
+                  << " troca=" << core.contextSwitchCycles
+                  << " utilizacao=" << core.utilization
+                  << " eficiencia=" << core.efficiency << '\n';
+    }
+    if (config.frames > 0 || config.offsetBits != 8 || config.replacement != "fifo") {
+        std::cout << "Aviso: --frames/--offset-bits/--repl foram registrados, mas o backend de "
+                     "paginacao e substituicao ainda nao esta integrado.\n";
+    }
+}
+
+} // namespace
 
 int main(int argc, char* argv[]) {
-    SimulatorConfig config;
-    config.numCores = 1;
-    config.policy = SchedPolicy::FCFS;
-    config.preemptive = false;
-    config.quantum = 10;
-    config.ctxCost = 0;
-
-    std::vector<std::string> listaJobs;
-    std::string arquivoSaida = "output.dat";
-
-    // Parser flexível de argumentos CLI
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg == "--cores" && i + 1 < argc) {
-            config.numCores = static_cast<size_t>(std::stoul(argv[++i]));
-        } else if (arg == "--sched" && i + 1 < argc) {
-            config.policy = Scheduler::parsePolicy(argv[++i]);
-        } else if (arg == "--quantum" && i + 1 < argc) {
-            config.quantum = static_cast<uint32_t>(std::stoul(argv[++i]));
-        } else if (arg == "--preemptive") {
-            config.preemptive = true;
-        } else if (arg == "--nonpreemptive") {
-            config.preemptive = false;
-        } else if (arg == "--ctx-cost" && i + 1 < argc) {
-            config.ctxCost = static_cast<uint32_t>(std::stoul(argv[++i]));
-        } else if (arg == "--out" && i + 1 < argc) {
-            arquivoSaida = argv[++i];
-        } else if (arg == "--jobs") {
-            while (i + 1 < argc && argv[i + 1][0] != '-') {
-                listaJobs.push_back(argv[++i]);
-            }
-        } else if (arg[0] != '-') {
-            listaJobs.push_back(arg);
-        }
+    if (argc == 2 && std::string(argv[1]) == "--capabilities") {
+        std::cout << "paging=0\nreplacement=0\nlogical_size=256\n";
+        return 0;
     }
 
-    if (listaJobs.empty()) {
-        listaJobs = {
-            "tests/job1_soma.txt",
-            "tests/job2_vetor.txt",
-            "tests/job3_loop.txt"
-        };
+    try {
+        CliOptions options = parseArguments(argc, argv);
+        const std::vector<JobData> jobs = readJobs(options.jobs);
+        const std::string runId = makeRunId();
+
+        auto simulator = runJobs(options.config, jobs);
+        const SimulationMetrics metrics = MetricsCollector::collect(*simulator);
+
+        SimulatorConfig baselineConfig = options.config;
+        baselineConfig.numCores = 1;
+        baselineConfig.policy = SchedPolicy::FCFS;
+        baselineConfig.preemptive = false;
+        baselineConfig.ctxCost = 0;
+        auto baselineSimulator = runJobs(baselineConfig, jobs);
+        const SimulationMetrics baseline = MetricsCollector::collect(*baselineSimulator);
+
+        std::string notes;
+        if (options.config.frames > 0 || options.config.offsetBits != 8 ||
+            options.config.replacement != "fifo") {
+            notes = "configuracao de memoria registrada; backend paginado pendente de integracao";
+        }
+
+        MetricsCollector::writeLog("log/run.log", runId, options.experiment,
+                                   options.workload, options.config, metrics, baseline);
+        MetricsCollector::writeTrace("trace.csv", *simulator);
+        MetricsCollector::appendCsv(options.outputCsv, runId, options.experiment,
+                                    options.workload, options.config, metrics,
+                                    baseline, "completed", notes);
+
+        std::cout << "Simulador RISC 16-bits | " << runId << '\n'
+                  << "Nucleos: " << options.config.numCores
+                  << " | politica: " << Scheduler::policyToString(options.config.policy)
+                  << " | modo: " << (options.config.preemptive ? "preemptivo" : "nao-preemptivo")
+                  << " | quantum: " << options.config.quantum
+                  << " | custo de troca: " << options.config.ctxCost << '\n';
+        printSummary(metrics, options.config);
+        std::cout << "CSV: " << options.outputCsv
+                  << " | log: log/run.log | trace: trace.csv\n";
+        return metrics.jobsCompleted == metrics.jobsTotal ? 0 : 1;
+    } catch (const std::exception& error) {
+        std::cerr << "Erro: " << error.what() << '\n';
+        std::cerr << "Use --help para ver as opcoes.\n";
+        return 2;
     }
-
-    std::cout << "===================================================" << std::endl;
-    std::cout << "[SIMULADOR RISC 16-BITS MULTICORE]" << std::endl;
-    std::cout << "Nucleos: " << config.numCores
-              << " | Politica: " << Scheduler::policyToString(config.policy)
-              << " | Preemptivo: " << (config.preemptive ? "SIM" : "NAO")
-              << " | Quantum: " << config.quantum
-              << " | Custo Troca: " << config.ctxCost << " ciclos" << std::endl;
-    std::cout << "===================================================" << std::endl;
-
-    Simulator sim(config);
-    const uint32_t PENALIDADE_DISCO_INICIAL = 50;
-
-    std::vector<std::shared_ptr<PCB>> pcbs;
-
-    for (size_t i = 0; i < listaJobs.size(); ++i) {
-        JobData job;
-        if (!JobParser::carregarArquivo(listaJobs[i], job)) {
-            std::cerr << "[ERRO] Falha ao ler arquivo de job: " << listaJobs[i] << std::endl;
-            continue;
-        }
-
-        auto mem = std::make_shared<ProcessMemory>(256);
-        mem->loadProgram(job.instrucoes, job.variaveis);
-
-        auto pcb = std::make_shared<PCB>(static_cast<int>(i) + 1, listaJobs[i]);
-        pcb->memoria = mem;
-        pcb->burst = static_cast<uint32_t>(job.instrucoes.size());
-        pcb->instanteChegada = 0;
-
-        pcbs.push_back(pcb);
-        sim.addProcess(pcb);
-    }
-
-    // Se operando em modo não-preemptivo com 1 núcleo (reprodução de baseline),
-    // simula a penalidade de I/O de disco da carga de cada job (50 ciclos).
-    if (config.numCores == 1 && !config.preemptive) {
-        for (size_t i = 0; i < pcbs.size(); ++i) {
-            auto pcb = pcbs[i];
-            std::cout << "Carregando Job " << pcb->pid << ": " << pcb->nome << "..." << std::endl;
-
-            Simulator singleJobSim(config);
-            singleJobSim.getCores()[0].avancarRelogio(PENALIDADE_DISCO_INICIAL);
-            singleJobSim.addProcess(pcb);
-            singleJobSim.run();
-
-            uint32_t clockJob = pcb->tempoCPU + PENALIDADE_DISCO_INICIAL;
-            uint32_t instrucoes = pcb->memoria ? static_cast<uint32_t>(pcb->contexto.PC) : 0;
-            if (instrucoes == 0) instrucoes = pcb->tempoCPU;
-
-            std::cout << "Execucao finalizada (HALT encontrado no PC 0x"
-                      << std::hex << std::uppercase << pcb->contexto.PC << std::dec << ")." << std::endl;
-            std::cout << "--- ESTADO DA CPU ---" << std::endl;
-            std::cout << "PC: 0x" << std::hex << std::setw(4) << std::setfill('0') << pcb->contexto.PC
-                      << " IR: 0x" << std::setw(4) << std::setfill('0') << pcb->contexto.IR << std::dec << std::endl;
-            std::cout << "Registradores Gerais:" << std::endl;
-            for (int r = 0; r < 8; r += 4) {
-                std::cout << "R" << r << ": 0x" << std::hex << std::setw(4) << std::setfill('0') << pcb->contexto.R[r]
-                          << "   R" << (r + 1) << ": 0x" << std::setw(4) << std::setfill('0') << pcb->contexto.R[r + 1]
-                          << "   R" << (r + 2) << ": 0x" << std::setw(4) << std::setfill('0') << pcb->contexto.R[r + 2]
-                          << "   R" << (r + 3) << ": 0x" << std::setw(4) << std::setfill('0') << pcb->contexto.R[r + 3]
-                          << std::dec << std::endl;
-            }
-            std::cout << "--- ESTATISTICAS DO JOB ---" << std::endl;
-            std::cout << "Instrucoes Executadas: " << pcb->contexto.PC << std::endl;
-            std::cout << "Acessos a Memoria (RAM): " << pcb->tempoCPU << std::endl;
-            std::cout << "Acessos ao Disco (I/O): 1" << std::endl;
-            std::cout << "CLOCK TOTAL DESTE JOB: " << clockJob << " ciclos" << std::endl;
-            std::cout << "===================================================" << std::endl;
-
-            // Salva no output.dat
-            JobMetrics met;
-            met.idJob = pcb->pid;
-            met.nomeJob = pcb->nome;
-            met.instrucoesExecutadas = pcb->contexto.PC;
-            met.acessosRAM = pcb->tempoCPU;
-            met.acessosDisco = 1;
-            met.clockTotal = clockJob;
-            met.pcFinal = pcb->contexto.PC;
-            met.irFinal = pcb->contexto.IR;
-            for (int r = 0; r < 8; ++r) met.registradores[r] = pcb->contexto.R[r];
-            met.erroKernel = false;
-            Reporter::salvarOutputDat(arquivoSaida.c_str(), met);
-        }
-    } else {
-        // Execução Multicore / Preemptiva
-        sim.run();
-
-        std::cout << "\n--- RELATORIO GERAL MULTICORE ---" << std::endl;
-        std::cout << "Clock Global Consolidado: " << sim.getClockGlobal() << " ciclos" << std::endl;
-        std::cout << "Instrucoes Totais: " << sim.getTotalInstrucoes() << std::endl;
-        std::cout << "Ciclos Totais de Troca de Contexto: " << sim.getTotalCiclosTroca() << std::endl;
-
-        std::cout << "\n--- METRICAS POR NUCLEO ---" << std::endl;
-        for (const auto& core : sim.getCores()) {
-            std::cout << "Nucleo " << core.getId() << ":"
-                      << " Instrucoes=" << core.getInstrucoes()
-                      << " | Ciclos Ocupados=" << core.getCiclosOcupados()
-                      << " | Ciclos Troca=" << core.getCiclosTroca()
-                      << " | Relogio Local=" << core.getRelogioLocal() << std::endl;
-        }
-
-        std::cout << "\n--- METRICAS POR PROCESSO ---" << std::endl;
-        for (const auto& pcb : sim.getProcesses()) {
-            std::cout << "PID " << pcb->pid << " (" << pcb->nome << "):"
-                      << " Estado=" << pcb->estadoToString()
-                      << " | Tempo CPU=" << pcb->tempoCPU
-                      << " | Retorno=" << pcb->getTempoRetorno()
-                      << " | Espera=" << pcb->getTempoEspera()
-                      << " | Trocas=" << pcb->numTrocas
-                      << " | Termino=" << pcb->instanteTermino << std::endl;
-        }
-        std::cout << "===================================================" << std::endl;
-    }
-
-    return 0;
 }

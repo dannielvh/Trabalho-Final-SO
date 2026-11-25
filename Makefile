@@ -23,6 +23,7 @@ TARGET    := simulador
 
 # Fontes dos módulos (excluindo main.cpp, sem so.* legado)
 COMMON_SRCS := \
+    $(SRC_DIR)/metrics_collector.cpp \
     $(SRC_DIR)/process_memory.cpp \
     $(SRC_DIR)/core.cpp \
     $(SRC_DIR)/scheduler.cpp \
@@ -55,7 +56,7 @@ TEST_CORE_BIN      := $(BUILD_DIR)/test_core
 TEST_CONTEXT_BIN   := $(BUILD_DIR)/test_context
 TEST_REGRESSAO_BIN := $(BUILD_DIR)/test_regressao
 
-.PHONY: all run test test_ula test_registers test_cpu test_control_unit test_memoria test_cpu_memoria test_core test_context test_regressao clean help
+.PHONY: all run test test_ula test_registers test_cpu test_control_unit test_memoria test_cpu_memoria test_core test_context test_regressao generate_workloads experiments plots clean help
 
 # Target padrão
 all: $(TARGET)
@@ -82,6 +83,16 @@ $(BUILD_DIR)/%.o: %.cpp
 run: $(TARGET)
 	@echo "==> Executando $(TARGET)..."
 	@./$(TARGET)
+
+generate_workloads:
+	python3 workloads/generate_workloads.py
+
+experiments: $(TARGET)
+	python3 tools/run_experiments.py
+	python3 tools/plots.py --input results.csv --output figs
+
+plots:
+	python3 tools/plots.py --input results.csv --output figs
 
 # ------------------------------------------------------------------------------
 # Testes Automatizados (suítes unitárias e integração)
@@ -219,7 +230,7 @@ test: test_registers test_ula test_control_unit test_cpu test_memoria test_cpu_m
 # ------------------------------------------------------------------------------
 clean:
 	@echo "==> Limpando arquivos de build..."
-	rm -rf $(BUILD_DIR) $(TARGET) output.dat log
+	rm -rf $(BUILD_DIR) $(TARGET) output.dat results.csv trace.csv log figs
 	@echo "==> Limpeza concluída."
 
 # ------------------------------------------------------------------------------
@@ -239,5 +250,8 @@ help:
 	@echo "  make test_core      - Executa testes do Core (Integrante A)"
 	@echo "  make test_context   - Executa testes de Contexto e Preempção (Integrante A)"
 	@echo "  make test_regressao - Executa teste de Regressão do Baseline (Integrante A)"
+	@echo "  make generate_workloads - Gera os tres conjuntos determinísticos de jobs"
+	@echo "  make experiments  - Executa E1-E5 e gera CSV e figuras"
+	@echo "  make plots        - Gera figuras PDF e PNG a partir de results.csv"
 	@echo "  make clean          - Remove os binários e diretório de build"
 	@echo "  make help           - Exibe esta mensagem de ajuda"
