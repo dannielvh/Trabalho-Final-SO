@@ -1,0 +1,18 @@
+// Carga gerada deterministicamente: mixed/job_07.txt
+.priority 9
+.burst 64
+10F0
+11F1
+12F2
+13F3
+7209
+2331
+33F3
+4221
+8004
+F000
+.data
+F0 0000
+F1 0001
+F2 0009
+F3 0002

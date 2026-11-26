@@ -1,0 +1,25 @@
+// Carga gerada deterministicamente: cpu_bound/job_08.txt
+.priority 4
+.burst 17
+10F0
+11F1
+12F2
+5726
+6615
+4000
+6002
+6650
+2414
+6246
+6162
+4013
+6653
+2143
+2055
+32F3
+F000
+.data
+F0 0025
+F1 0050
+F2 0048
+F3 0000

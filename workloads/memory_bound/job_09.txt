@@ -1,0 +1,43 @@
+// Carga gerada deterministicamente: memory_bound/job_09.txt
+.priority 1
+.burst 31
+10D0
+11D1
+10D0
+30D1
+11D1
+31D2
+12D2
+32D3
+13D3
+33D4
+14D4
+34D5
+15D5
+35D6
+16D6
+36D7
+17D7
+37D0
+10D0
+30D1
+11D1
+31D2
+12D2
+32D3
+13D3
+33D4
+14D4
+34D5
+15D5
+35D6
+F000
+.data
+D0 0907
+D1 0318
+D2 0D6C
+D3 061F
+D4 0B72
+D5 06F6
+D6 06F9
+D7 0757
