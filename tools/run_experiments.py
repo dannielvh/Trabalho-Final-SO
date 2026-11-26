@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Executa E1-E5, consolida resultados e marca dependencias ausentes."""
+"""Executa E1-E5 em conjunto depois de validar as dependencias."""
 
 from __future__ import annotations
 
 import argparse
 import csv
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -30,29 +31,6 @@ def workload_files(profile: str) -> list[str]:
             for path in sorted((ROOT / "workloads" / profile).glob("job_*.txt"))]
 
 
-def append_pending_e4(rows_path: Path, profile: str, frames: int, replacement: str, job_count: int) -> None:
-    row = {field: "" for field in CSV_FIELDS}
-    row.update({
-        "run_id": f"pending-E4-{profile}-{frames}-{replacement}",
-        "experiment": "E4",
-        "workload": profile,
-        "cores": 1,
-        "scheduler": "FCFS",
-        "preemptive": "false",
-        "quantum": 10,
-        "ctx_cost": 0,
-        "frames": frames,
-        "offset_bits": 8,
-        "replacement": replacement,
-        "memory_backend": "per_process_logical",
-        "jobs_total": job_count,
-        "status": "pending_memory_backend",
-        "notes": "E4 requer MMU, quadros fisicos e FIFO/LRU globais (Integrante B)",
-    })
-    with rows_path.open("a", newline="", encoding="utf-8") as stream:
-        csv.DictWriter(stream, fieldnames=CSV_FIELDS).writerow(row)
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=None,
@@ -65,27 +43,33 @@ def main() -> int:
         candidates = [ROOT / "simulador", ROOT / "simulador.exe"]
         binary = next((candidate.resolve() for candidate in candidates if candidate.exists()),
                       candidates[-1].resolve())
-    output = args.output if args.output.is_absolute() else (ROOT / args.output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-
-    subprocess.run([sys.executable, str(ROOT / "workloads" / "generate_workloads.py"),
-                    "--output", str(ROOT / "workloads")], check=True, cwd=ROOT)
     if not binary.exists():
         raise SystemExit(f"Executavel nao encontrado: {binary}. Compile o projeto com make primeiro.")
 
     capability = subprocess.run([str(binary), "--capabilities"], cwd=ROOT,
                                 check=True, text=True, capture_output=True).stdout
     paging_available = "paging=1" in capability.splitlines()
+    if not paging_available:
+        raise SystemExit(
+            "Experimentos cancelados sem gerar resultados: E4 depende do backend paginado "
+            "com FIFO/LRU, que ainda nao esta integrado. Execute novamente depois da integracao de B."
+        )
+
+    output = args.output if args.output.is_absolute() else (ROOT / args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([sys.executable, str(ROOT / "workloads" / "generate_workloads.py"),
+                    "--output", str(ROOT / "workloads")], check=True, cwd=ROOT)
 
     with output.open("w", newline="", encoding="utf-8") as stream:
         csv.DictWriter(stream, fieldnames=CSV_FIELDS).writeheader()
 
     run_count = 0
+    last_trace: Path | None = None
 
     def run(profile: str, experiment: str, cores: int, scheduler: str,
             preemptive: bool = False, quantum: int = 10, ctx_cost: int = 0,
             frames: int | None = None, replacement: str | None = None) -> None:
-        nonlocal run_count
+        nonlocal run_count, last_trace
         files = workload_files(profile)
         if not files:
             raise RuntimeError(f"Nenhum job gerado em workloads/{profile}")
@@ -98,6 +82,12 @@ def main() -> int:
             command.extend(["--frames", str(frames)])
         if replacement is not None:
             command.extend(["--repl", replacement])
+        mode = "preemptive" if preemptive else "nonpreemptive"
+        trace_name = f"{experiment}_{profile}_c{cores}_{scheduler}_{mode}_q{quantum}_ctx{ctx_cost}"
+        if frames is not None:
+            trace_name += f"_f{frames}_{replacement or 'fifo'}"
+        last_trace = ROOT / "log" / "traces" / f"{trace_name}.csv"
+        command.extend(["--trace", str(last_trace)])
         result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
         if result.returncode != 0:
             raise RuntimeError("Falha ao executar " + " ".join(command) +
@@ -124,23 +114,18 @@ def main() -> int:
                 run(profile, "E3", cores, "rr", True, quantum=quantum, ctx_cost=2)
 
     for profile in profiles:
-        if paging_available:
-            for frames in (2, 4, 8, 16):
-                for replacement in ("fifo", "lru"):
-                    run(profile, "E4", 1, "fcfs", frames=frames, replacement=replacement)
-        else:
-            count = len(workload_files(profile))
-            for frames in (2, 4, 8, 16):
-                for replacement in ("fifo", "lru"):
-                    append_pending_e4(output, profile, frames, replacement, count)
+        for frames in (2, 4, 8, 16):
+            for replacement in ("fifo", "lru"):
+                run(profile, "E4", 1, "fcfs", frames=frames, replacement=replacement)
 
     for profile in profiles:
         for cores in (1, 2, 4, 8):
             run(profile, "E5", cores, "fcfs")
 
+    if last_trace is not None and last_trace.exists():
+        shutil.copyfile(last_trace, ROOT / "trace.csv")
+
     print(f"Experimentos concluidos: {run_count}; resultados: {output.resolve()}")
-    if not paging_available:
-        print("E4 ficou marcado como pendente: o backend paginado/FIFO/LRU de B ainda nao esta no projeto.")
     return 0
 
 

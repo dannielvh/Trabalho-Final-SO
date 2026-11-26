@@ -22,6 +22,7 @@ struct CliOptions {
     std::string outputCsv = "results.csv";
     std::string experiment = "manual";
     std::string workload;
+    std::string tracePath = "trace.csv";
 };
 
 uint32_t parseUnsigned(const std::string& value, const std::string& option) {
@@ -70,6 +71,7 @@ void printHelp() {
         << "  --out CAMINHO              CSV consolidado (padrao: results.csv)\n"
         << "  --workload NOME            Rotulo usado nos resultados\n"
         << "  --experiment NOME          Rotulo usado nos resultados\n"
+        << "  --trace CAMINHO            CSV do trace (padrao: trace.csv)\n"
         << "  --help                     Mostra esta ajuda\n";
 }
 
@@ -123,6 +125,8 @@ CliOptions parseArguments(int argc, char* argv[]) {
             options.workload = takeValue(arg);
         } else if (arg == "--experiment") {
             options.experiment = takeValue(arg);
+        } else if (arg == "--trace") {
+            options.tracePath = takeValue(arg);
         } else if (arg == "--jobs") {
             jobsOptionUsed = true;
             const size_t initialSize = options.jobs.size();
@@ -177,7 +181,7 @@ std::unique_ptr<Simulator> runJobs(const SimulatorConfig& config, const std::vec
 std::string makeRunId() {
     const auto now = std::chrono::high_resolution_clock::now().time_since_epoch();
     return "run-" + std::to_string(
-        std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+        std::chrono::duration_cast<std::chrono::microseconds>(now).count());
 }
 
 void printSummary(const SimulationMetrics& metrics, const SimulatorConfig& config) {
@@ -232,9 +236,9 @@ int main(int argc, char* argv[]) {
             notes = "configuracao de memoria registrada; backend paginado pendente de integracao";
         }
 
-        MetricsCollector::writeLog("log/run.log", runId, options.experiment,
+        MetricsCollector::writeLog("log/" + runId + ".log", runId, options.experiment,
                                    options.workload, options.config, metrics, baseline);
-        MetricsCollector::writeTrace("trace.csv", *simulator);
+        MetricsCollector::writeTrace(options.tracePath, *simulator);
         MetricsCollector::appendCsv(options.outputCsv, runId, options.experiment,
                                     options.workload, options.config, metrics,
                                     baseline, "completed", notes);
@@ -247,7 +251,8 @@ int main(int argc, char* argv[]) {
                   << " | custo de troca: " << options.config.ctxCost << '\n';
         printSummary(metrics, options.config);
         std::cout << "CSV: " << options.outputCsv
-                  << " | log: log/run.log | trace: trace.csv\n";
+                  << " | log: log/" << runId << ".log"
+                  << " | trace: " << options.tracePath << '\n';
         return metrics.jobsCompleted == metrics.jobsTotal ? 0 : 1;
     } catch (const std::exception& error) {
         std::cerr << "Erro: " << error.what() << '\n';
