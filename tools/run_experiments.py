@@ -16,9 +16,12 @@ CSV_FIELDS = [
     "run_id", "experiment", "workload", "cores", "scheduler", "preemptive",
     "quantum", "ctx_cost", "frames", "offset_bits", "replacement", "memory_backend",
     "jobs_total", "jobs_completed", "total_cycles", "cpu_cycles", "context_switch_cycles",
+    "page_faults", "page_hits", "page_fault_rate", "page_replacements",
     "throughput_jobs_per_cycle", "avg_turnaround_cycles", "avg_waiting_cycles",
     "avg_response_cycles", "avg_core_utilization", "avg_core_efficiency", "baseline_cycles",
-    "baseline_cpu_cycles", "baseline_context_switch_cycles", "baseline_throughput_jobs_per_cycle",
+    "baseline_cpu_cycles", "baseline_context_switch_cycles",
+    "baseline_page_faults", "baseline_page_hits", "baseline_page_fault_rate",
+    "baseline_page_replacements", "baseline_throughput_jobs_per_cycle",
     "baseline_avg_turnaround_cycles", "baseline_avg_waiting_cycles", "baseline_avg_response_cycles",
     "baseline_avg_core_utilization", "baseline_avg_core_efficiency",
     "speedup_vs_baseline", "parallel_efficiency",
@@ -51,8 +54,8 @@ def main() -> int:
     paging_available = "paging=1" in capability.splitlines()
     if not paging_available:
         raise SystemExit(
-            "Experimentos cancelados sem gerar resultados: E4 depende do backend paginado "
-            "com FIFO/LRU, que ainda nao esta integrado. Execute novamente depois da integracao de B."
+            "Experimentos cancelados sem gerar resultados: E4 exige o backend paginado "
+            "com FIFO/LRU. Recompile o simulador e verifique ./simulador --capabilities."
         )
 
     output = args.output if args.output.is_absolute() else (ROOT / args.output)

@@ -67,6 +67,7 @@ struct PCB {
 
     uint32_t tempoCPU = 0;                      ///< Tempo total efetivamente gasto em CPU (ciclos úteis)
     uint32_t numTrocas = 0;                     ///< Quantidade de trocas de contexto sofridas pelo processo
+    uint64_t instrucoesExecutadas = 0;          ///< Instruções concluídas pelo processo
 
     // Metadados adicionais
     std::shared_ptr<IMemory> memoria = nullptr; ///< Espaço de memória lógica vinculado ao processo

@@ -66,10 +66,13 @@ double ratio(uint64_t numerator, uint64_t denominator) {
 void writeCsvHeader(std::ostream& out) {
     out << "run_id,experiment,workload,cores,scheduler,preemptive,quantum,ctx_cost,"
            "frames,offset_bits,replacement,memory_backend,jobs_total,jobs_completed,"
-           "total_cycles,cpu_cycles,context_switch_cycles,throughput_jobs_per_cycle,"
+           "total_cycles,cpu_cycles,context_switch_cycles,page_faults,page_hits,"
+           "page_fault_rate,page_replacements,throughput_jobs_per_cycle,"
            "avg_turnaround_cycles,avg_waiting_cycles,avg_response_cycles,"
            "avg_core_utilization,avg_core_efficiency,baseline_cycles,baseline_cpu_cycles,"
-           "baseline_context_switch_cycles,baseline_throughput_jobs_per_cycle,"
+           "baseline_context_switch_cycles,baseline_page_faults,baseline_page_hits,"
+           "baseline_page_fault_rate,baseline_page_replacements,"
+           "baseline_throughput_jobs_per_cycle,"
            "baseline_avg_turnaround_cycles,baseline_avg_waiting_cycles,"
            "baseline_avg_response_cycles,baseline_avg_core_utilization,"
            "baseline_avg_core_efficiency,speedup_vs_baseline,parallel_efficiency,"
@@ -86,6 +89,7 @@ void writeProcessLog(std::ostream& out, const ProcessRunMetrics& p) {
         << " | trocas=" << p.contextSwitches
         << " | retorno=" << p.turnaround << " | espera=" << p.waiting
         << " | resposta=" << p.response
+        << " | faltas=" << p.pageFaults << " | hits=" << p.pageHits
         << " | estado=" << (p.completed ? "terminado" : "incompleto") << '\n';
 }
 
@@ -180,14 +184,19 @@ void MetricsCollector::appendCsv(const std::string& path,
         << config.numCores << ',' << csvEscape(Scheduler::policyToString(config.policy)) << ','
         << (config.preemptive ? "true" : "false") << ',' << config.quantum << ',' << config.ctxCost << ','
         << config.frames << ',' << static_cast<unsigned>(config.offsetBits) << ','
-        << csvEscape(config.replacement) << ',' << csvEscape("per_process_logical") << ','
+        << csvEscape(config.replacement) << ',' << csvEscape("paged_global") << ','
         << metrics.jobsTotal << ',' << metrics.jobsCompleted << ','
         << metrics.totalCycles << ',' << metrics.cpuCycles << ',' << metrics.contextSwitchCycles << ','
-        << std::fixed << std::setprecision(6) << metrics.throughput << ','
+        << metrics.pageFaults << ',' << metrics.pageHits << ','
+        << std::fixed << std::setprecision(6) << metrics.pageFaultRate << ','
+        << metrics.pageReplacements << ',' << metrics.throughput << ','
         << metrics.averageTurnaround << ',' << metrics.averageWaiting << ',' << metrics.averageResponse << ','
         << metrics.averageCoreUtilization << ',' << metrics.averageCoreEfficiency << ','
         << baseline.totalCycles << ',' << baseline.cpuCycles << ','
-        << baseline.contextSwitchCycles << ',' << baseline.throughput << ','
+        << baseline.contextSwitchCycles << ','
+        << baseline.pageFaults << ',' << baseline.pageHits << ','
+        << baseline.pageFaultRate << ',' << baseline.pageReplacements << ','
+        << baseline.throughput << ','
         << baseline.averageTurnaround << ',' << baseline.averageWaiting << ','
         << baseline.averageResponse << ',' << baseline.averageCoreUtilization << ','
         << baseline.averageCoreEfficiency << ',' << speedup << ','
@@ -214,18 +223,22 @@ void MetricsCollector::writeLog(const std::string& path,
         << " frames=" << config.frames
         << " offset_bits=" << static_cast<unsigned>(config.offsetBits)
         << " replacement=" << config.replacement << '\n'
-        << "Backend de memoria: memoria logica isolada por processo"
-        << " (paginacao global ainda indisponivel).\n\n"
+        << "Backend de memoria: paginacao global com " << config.replacement
+        << " (faltas de pagina custam 50 ciclos).\n\n"
         << "Resumo: jobs=" << metrics.jobsCompleted << '/' << metrics.jobsTotal
         << " ciclos=" << metrics.totalCycles << " cpu=" << metrics.cpuCycles
         << " troca=" << metrics.contextSwitchCycles
-        << " throughput=" << std::fixed << std::setprecision(6) << metrics.throughput
+        << " faltas=" << metrics.pageFaults << " hits=" << metrics.pageHits
+        << " substituicoes=" << metrics.pageReplacements
+        << " taxa_faltas=" << std::fixed << std::setprecision(6) << metrics.pageFaultRate
+        << " throughput=" << metrics.throughput
         << " jobs/ciclo\n"
         << "Medias: retorno=" << metrics.averageTurnaround
         << " espera=" << metrics.averageWaiting << " resposta=" << metrics.averageResponse
         << " utilizacao_por_core=" << metrics.averageCoreUtilization
         << " eficiencia_por_core=" << metrics.averageCoreEfficiency << '\n'
         << "Baseline (1 core, FCFS, nao-preemptivo): ciclos=" << baseline.totalCycles
+        << " faltas=" << baseline.pageFaults
         << " throughput=" << baseline.throughput << " jobs/ciclo\n\n"
         << "Nucleos:\n";
     for (const auto& core : metrics.cores) {

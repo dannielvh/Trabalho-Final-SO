@@ -151,12 +151,12 @@ def plot_context_cost(rows: list[dict[str, str]], output: Path) -> None:
 def plot_memory(rows: list[dict[str, str]], output: Path) -> None:
     data = completed(rows, "E4")
     if not data:
-        print("Figura de memoria ignorada: E4 ainda depende do backend paginado de B.")
+        print("Figura de memoria ignorada: sem resultados E4 completed no CSV.")
         return
     fig, ax = plt.subplots(figsize=(8.2, 5.0))
     groups: dict[tuple[int, str], list[float]] = defaultdict(list)
     for row in data:
-        value = number(row, "total_cycles")
+        value = number(row, "page_replacements")
         if value is not None:
             groups[(int(row["frames"]), row["replacement"].upper())].append(value)
     frames = sorted({frame for frame, _ in groups})
@@ -167,9 +167,9 @@ def plot_memory(rows: list[dict[str, str]], output: Path) -> None:
         ax.bar([frame + (index - 0.5) * width for frame in frames], values,
                width=width, label=policy, color=("#2563EB" if policy == "FIFO" else "#D97706"))
     ax.set_xlabel("Quadros fisicos")
-    ax.set_ylabel("Duracao total media (ciclos)")
+    ax.set_ylabel("Substituicoes de pagina (media)")
     ax.legend(frameon=False)
-    ax.set_title("Efeito dos quadros e da substituicao de paginas")
+    ax.set_title("Substituicoes por quadros e politica de substituicao")
     save_figure(fig, output, "memoria")
 
 

@@ -19,6 +19,8 @@ struct ProcessRunMetrics {
     uint32_t turnaround = 0;
     uint32_t waiting = 0;
     uint32_t response = 0;
+    uint64_t pageFaults = 0;
+    uint64_t pageHits = 0;
     bool completed = false;
 };
 
@@ -36,6 +38,10 @@ struct SimulationMetrics {
     uint32_t totalCycles = 0;
     uint32_t cpuCycles = 0;
     uint32_t contextSwitchCycles = 0;
+    uint64_t pageFaults = 0;
+    uint64_t pageHits = 0;
+    uint64_t pageReplacements = 0;
+    double pageFaultRate = 0.0;
     double throughput = 0.0;
     double averageTurnaround = 0.0;
     double averageWaiting = 0.0;

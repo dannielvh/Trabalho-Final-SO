@@ -25,6 +25,13 @@ TARGET    := simulador
 COMMON_SRCS := \
     $(SRC_DIR)/metrics_collector.cpp \
     $(SRC_DIR)/process_memory.cpp \
+    $(SRC_DIR)/physical_memory.cpp \
+    $(SRC_DIR)/replacement_policy.cpp \
+    $(SRC_DIR)/fifo_policy.cpp \
+    $(SRC_DIR)/lru_policy.cpp \
+    $(SRC_DIR)/memory_system.cpp \
+    $(SRC_DIR)/mmu.cpp \
+    $(SRC_DIR)/output_report.cpp \
     $(SRC_DIR)/core.cpp \
     $(SRC_DIR)/scheduler.cpp \
     $(SRC_DIR)/simulator.cpp \
@@ -55,8 +62,11 @@ TEST_CPU_MEM_BIN   := $(BUILD_DIR)/test_cpu_memoria
 TEST_CORE_BIN      := $(BUILD_DIR)/test_core
 TEST_CONTEXT_BIN   := $(BUILD_DIR)/test_context
 TEST_REGRESSAO_BIN := $(BUILD_DIR)/test_regressao
+TEST_SCHEDULER_BIN := $(BUILD_DIR)/test_scheduler
+TEST_MMU_BIN       := $(BUILD_DIR)/test_mmu
+TEST_REPLACEMENT_BIN := $(BUILD_DIR)/test_replacement
 
-.PHONY: all run test test_ula test_registers test_cpu test_control_unit test_memoria test_cpu_memoria test_core test_context test_regressao generate_workloads experiments plots clean help
+.PHONY: all run test test_ula test_registers test_cpu test_control_unit test_memoria test_cpu_memoria test_core test_context test_regressao test_scheduler test_mmu test_replacement generate_workloads experiments plots clean help
 
 # Target padrão
 all: $(TARGET)
@@ -173,6 +183,29 @@ $(TEST_REGRESSAO_BIN): $(BUILD_DIR)/tests/test_regressao.o \
 	@mkdir -p $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
+$(TEST_SCHEDULER_BIN): $(BUILD_DIR)/tests/test_scheduler.o \
+                       $(BUILD_DIR)/$(SRC_DIR)/scheduler.o
+	@mkdir -p $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
+$(TEST_MMU_BIN): $(BUILD_DIR)/tests/test_mmu.o \
+                 $(BUILD_DIR)/$(SRC_DIR)/memory_system.o \
+                 $(BUILD_DIR)/$(SRC_DIR)/physical_memory.o \
+                 $(BUILD_DIR)/$(SRC_DIR)/replacement_policy.o \
+                 $(BUILD_DIR)/$(SRC_DIR)/fifo_policy.o \
+                 $(BUILD_DIR)/$(SRC_DIR)/lru_policy.o \
+                 $(BUILD_DIR)/$(SRC_DIR)/mmu.o \
+                 $(BUILD_DIR)/$(SRC_DIR)/process_memory.o
+	@mkdir -p $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
+$(TEST_REPLACEMENT_BIN): $(BUILD_DIR)/tests/test_replacement.o \
+                         $(BUILD_DIR)/$(SRC_DIR)/replacement_policy.o \
+                         $(BUILD_DIR)/$(SRC_DIR)/fifo_policy.o \
+                         $(BUILD_DIR)/$(SRC_DIR)/lru_policy.o
+	@mkdir -p $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
 test_ula: $(TEST_ULA_BIN)
 	@echo ""
 	@echo "--- Executando Testes da ULA ---"
@@ -218,8 +251,23 @@ test_regressao: $(TEST_REGRESSAO_BIN)
 	@echo "--- Executando Teste de Regressão do Baseline (Integrante A) ---"
 	@./$(TEST_REGRESSAO_BIN)
 
+test_scheduler: $(TEST_SCHEDULER_BIN)
+	@echo ""
+	@echo "--- Executando Testes do Escalonador (Integrante C) ---"
+	@./$(TEST_SCHEDULER_BIN)
+
+test_mmu: $(TEST_MMU_BIN)
+	@echo ""
+	@echo "--- Executando Testes da MMU e Memória Paginada (Integrante B) ---"
+	@./$(TEST_MMU_BIN)
+
+test_replacement: $(TEST_REPLACEMENT_BIN)
+	@echo ""
+	@echo "--- Executando Testes das Políticas de Substituição (Integrante B) ---"
+	@./$(TEST_REPLACEMENT_BIN)
+
 # Executa todos os testes
-test: test_registers test_ula test_control_unit test_cpu test_memoria test_cpu_memoria test_core test_context test_regressao
+test: test_registers test_ula test_control_unit test_cpu test_memoria test_cpu_memoria test_core test_context test_regressao test_scheduler test_mmu test_replacement
 	@echo ""
 	@echo "=========================================="
 	@echo "  TODOS OS TESTES PASSARAM COM SUCESSO!   "
@@ -250,6 +298,9 @@ help:
 	@echo "  make test_core      - Executa testes do Core (Integrante A)"
 	@echo "  make test_context   - Executa testes de Contexto e Preempção (Integrante A)"
 	@echo "  make test_regressao - Executa teste de Regressão do Baseline (Integrante A)"
+	@echo "  make test_scheduler - Executa testes do Escalonador (Integrante C)"
+	@echo "  make test_mmu       - Executa testes da MMU e memória paginada (Integrante B)"
+	@echo "  make test_replacement - Executa testes das políticas FIFO/LRU (Integrante B)"
 	@echo "  make generate_workloads - Gera os tres conjuntos determinísticos de jobs"
 	@echo "  make experiments  - Executa E1-E5 e gera CSV e figuras"
 	@echo "  make plots        - Gera figuras PDF e PNG a partir de results.csv"
