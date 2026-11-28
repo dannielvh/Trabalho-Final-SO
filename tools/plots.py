@@ -150,33 +150,26 @@ def plot_context_cost(rows: list[dict[str, str]], output: Path) -> None:
 
 def plot_memory(rows: list[dict[str, str]], output: Path) -> None:
     data = completed(rows, "E4")
+    if not data:
+        print("Figura de memoria ignorada: E4 ainda depende do backend paginado de B.")
+        return
     fig, ax = plt.subplots(figsize=(8.2, 5.0))
-    if data:
-        groups: dict[tuple[int, str], list[float]] = defaultdict(list)
-        for row in data:
-            value = number(row, "total_cycles")
-            if value is not None:
-                groups[(int(row["frames"]), row["replacement"].upper())].append(value)
-        frames = sorted({frame for frame, _ in groups})
-        width = 0.36
-        for index, policy in enumerate(("FIFO", "LRU")):
-            values = [sum(groups[(frame, policy)]) / len(groups[(frame, policy)])
-                      if groups[(frame, policy)] else 0 for frame in frames]
-            ax.bar([frame + (index - 0.5) * width for frame in frames], values,
-                   width=width, label=policy, color=("#2563EB" if policy == "FIFO" else "#D97706"))
-        ax.set_xlabel("Quadros fisicos")
-        ax.set_ylabel("Duracao total media (ciclos)")
-        ax.legend(frameon=False)
-        ax.set_title("Efeito dos quadros e da substituicao de paginas")
-    else:
-        pending = sum(1 for row in rows if row.get("experiment") == "E4"
-                      and row.get("status") == "pending_memory_backend")
-        ax.axis("off")
-        ax.text(0.5, 0.58, "E4 pendente", ha="center", va="center", fontsize=20, weight="bold")
-        ax.text(0.5, 0.43,
-                f"{pending} combinacoes aguardam a integracao da MMU, dos quadros fisicos e das politicas FIFO/LRU.",
-                ha="center", va="center", wrap=True, fontsize=11)
-        ax.set_title("Experimento de memoria")
+    groups: dict[tuple[int, str], list[float]] = defaultdict(list)
+    for row in data:
+        value = number(row, "total_cycles")
+        if value is not None:
+            groups[(int(row["frames"]), row["replacement"].upper())].append(value)
+    frames = sorted({frame for frame, _ in groups})
+    width = 0.36
+    for index, policy in enumerate(("FIFO", "LRU")):
+        values = [sum(groups[(frame, policy)]) / len(groups[(frame, policy)])
+                  if groups[(frame, policy)] else 0 for frame in frames]
+        ax.bar([frame + (index - 0.5) * width for frame in frames], values,
+               width=width, label=policy, color=("#2563EB" if policy == "FIFO" else "#D97706"))
+    ax.set_xlabel("Quadros fisicos")
+    ax.set_ylabel("Duracao total media (ciclos)")
+    ax.legend(frameon=False)
+    ax.set_title("Efeito dos quadros e da substituicao de paginas")
     save_figure(fig, output, "memoria")
 
 
