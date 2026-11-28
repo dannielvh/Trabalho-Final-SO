@@ -170,7 +170,8 @@ std::unique_ptr<Simulator> runJobs(const SimulatorConfig& config, const std::vec
         auto pcb = std::make_shared<PCB>(static_cast<int>(i) + 1, job.nomeArquivo);
         pcb->memoria = std::move(memory);
         pcb->prioridade = job.prioridade;
-        pcb->burst = job.burst;
+        pcb->burst = (job.burst > 0) ? job.burst
+                                       : static_cast<uint32_t>(job.instrucoes.size());
         pcb->instanteChegada = 0;
         simulator->addProcess(std::move(pcb));
     }
