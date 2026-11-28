@@ -1,0 +1,228 @@
+% Artigo consolidado do simulador RISC multicore de 16 bits.
+% Seções ainda pendentes de outros integrantes: Introdução/Fundamentação,
+% Gerenciamento de Memória, Escalonamento e Resultados de memória/escalonamento.
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{hyperref}
+
+\title{Simulador Multicore de Arquitetura RISC de 16 Bits}
+\author{Equipe do Projeto}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Este documento reúne a descrição da arquitetura multicore, a metodologia experimental reproduzível, os resultados de escalabilidade e de custo de troca de contexto e a conclusão do simulador de sistemas operacionais baseado em uma arquitetura RISC de 16 bits.
+\end{abstract}
+
+\noindent\textbf{Palavras-chave:} simulação; sistemas operacionais; arquitetura RISC; multicore; escalonamento; reprodutibilidade.
+
+\section{Arquitetura Multicore e Execução}
+\label{sec:multicore}
+
+A evolução do processador simulado de uma arquitetura estritamente sequencial monoprocessada para uma organização \textit{multicore} exigiu uma reformulação estrutural de suas camadas fundamentais de hardware e abstração de software. Esta seção descreve a refatoração da Unidade de Controle (UC), a introdução do barramento de memória lógica (\texttt{IMemory}), a modelagem dos núcleos físicos (\texttt{Core}), a estrutura do Bloco de Controle de Processo (\texttt{PCB}) e o motor do simulador dirigido por eventos em thread única.
+
+\subsection{Desacoplamento da Unidade de Controle e Interface de Memória Lógica}
+Na implementação legada, a Unidade de Controle embutia um deslocamento físico fixo de $512$ palavras (\texttt{OS\_RESERVED\_MEM}) em todas as instruções de transferência (\texttt{LOAD}/\texttt{STORE}) e desvios (\texttt{BEQ}/\texttt{JUMP}). Esse acoplamento direto violava o princípio do isolamento de memória e impedia a coexistência de múltiplos processos com espaços de endereçamento independentes.
+
+Para sanar essa limitação, introduziu-se a interface abstrata \texttt{IMemory}, cujo contrato define operações de leitura e escrita operando puramente sobre endereços lógicos ($0\text{x}0000 \dots 0\text{xFFFF}$):
+\begin{align}
+    \text{read}(\text{logicalAddress}, \&\text{cycles}) &\rightarrow \text{uint16\_t} \\
+    \text{write}(\text{logicalAddress}, \text{value}, \&\text{cycles}) &\rightarrow \text{void}
+\end{align}
+
+A Unidade de Controle foi integralmente refatorada:
+\begin{enumerate}
+    \item \textbf{Eliminação de Deslocamentos Físicos:} Toda instrução agora referencia endereços lógicos relativos à base zero do processo. O Program Counter (\texttt{PC}) inicia em $0\text{x}0000$, correspondendo à primeira instrução lógica do executável.
+    \item \textbf{Cálculo Dinâmico de Custo Temporal:} Foram expurgadas todas as variáveis globais da UC (como \texttt{instExecutadas} e \texttt{clockGlobal}). O método \texttt{step()} passou a devolver diretamente a latência em ciclos consumida pela instrução executada. A etapa de busca (\textit{Fetch}) consome $1$ ciclo de memória, enquanto instruções de carga e armazenamento somam $1$ ciclo adicional (totalizando $2$ ciclos), preservando a fidelidade temporal do hardware RISC.
+\end{enumerate}
+
+\subsection{Estrutura do Bloco de Controle de Processo (PCB)}
+O suporte à multiprogramação preemptiva exige a preservação atômica do estado de cada tarefa. A estrutura \texttt{PCB} foi desenhada para concentrar:
+\begin{itemize}
+    \item \textbf{Contexto de Hardware (\texttt{CPUContext}):} Vetor estático dos registradores gerais ($R0 \dots R7$), o Program Counter (\texttt{PC}), o Instruction Register (\texttt{IR}) e a flag indicadora de \texttt{HALT}.
+    \item \textbf{Estado do Processo:} Representado pela máquina de estados finitos $\mathcal{S} = \{\text{NOVO}, \text{PRONTO}, \text{EXECUTANDO}, \text{BLOQUEADO}, \text{TERMINADO}\}$.
+    \item \textbf{Mapeamento de Memória:} Instância da tabela de páginas (\texttt{PageTable}), permitindo à Unidade de Gerenciamento de Memória (MMU) traduzir blocos lógicos para quadros físicos na memória principal.
+    \item \textbf{Métricas e Escalonamento:} Prioridade estática, estimativa de \textit{burst}, instantes de chegada ($t_{chegada}$), primeira execução ($t_{primeira}$), término ($t_{termino}$), ciclos úteis de CPU ($T_{cpu}$) e contador de trocas de contexto sofridas ($N_{trocas}$).
+\end{itemize}
+
+\subsection{Unidade de Processamento: O Núcleo (\texttt{Core})}
+Cada núcleo do processador é modelado pela classe \texttt{Core}, composta por:
+\begin{enumerate}
+    \item Uma instância dedicada da \texttt{CPU} (RegisterBank, ULA e UC refatorada);
+    \item Um relógio local independente (\texttt{relogioLocal}), medido em ciclos de clock;
+    \item Ponteiro para o \texttt{PCB} atualmente alocado;
+    \item Rastreamento do último PID executado, viabilizando a validação da cobrança de chaveamento de contexto;
+    \item Contadores locais de instruções executadas, ciclos ocupados e ciclos gastos em troca de contexto.
+\end{enumerate}
+
+As operações centrais do núcleo seguem uma semântica rigorosa:
+\begin{itemize}
+    \item \textbf{\texttt{load(pcb, ctxCost)}:} Caso haja substituição de processo ($\text{ultimoPid} \neq \text{pcb.pid}$), o custo de penalidade de troca (\texttt{ctxCost}) é faturado no relógio local e nos ciclos de troca. Restaura o \texttt{CPUContext} no banco de registradores da CPU e marca o processo como \texttt{EXECUTANDO}. Caso o escalonador reatribua o mesmo processo (após expiração de quantum sem alternância de tarefa), nenhuma sobrecarga temporal é cobrada.
+    \item \textbf{\texttt{unload()}:} Salva o estado dos registradores e a flag de parada de volta no \texttt{PCB}. Se o processo atingiu a instrução \texttt{HALT}, seu estado transita para \texttt{TERMINADO}; caso contrário, retorna ao estado \texttt{PRONTO}.
+    \item \textbf{\texttt{step()}:} Executa uma instrução da memória do processo, avançando o relógio local e acumulando ciclos úteis tanto no núcleo quanto no \texttt{PCB}.
+\end{itemize}
+
+\subsection{Motor de Simulação Dirigido por Eventos (Thread Única)}
+A execução concorrente de múltiplos núcleos foi implementada através de um laço determinístico dirigido por eventos em thread única (\texttt{Simulator}). A escolha arquitetural por simulação determinística evita condições de corrida não reprodutíveis e viabiliza a auditoria exata do tempo de execução.
+
+A política de despacho temporal opera sob a seguinte regra invariante:
+\begin{equation}
+    c^* = \arg\min_{c \in \mathcal{C}} \left( \text{Core}_c.\text{relogioLocal} \right), \quad \text{com desempate por menor } c
+\end{equation}
+
+A cada iteração:
+\begin{enumerate}
+    \item Identifica-se o núcleo $c^*$ cujo relógio local é mínimo.
+    \item Processos com $t_{chegada} \le \text{Core}_{c^*}.\text{relogioLocal}$ ingressam na fila global de prontos do \texttt{Scheduler}.
+    \item Se o núcleo estiver ocioso, consulta o escalonador via \texttt{pickNext(coreId, now)}. Caso a fila esteja vazia e haja chegadas futuras, o núcleo avança temporalmente para sincronizar com o próximo evento.
+    \item O núcleo executa uma instrução (\texttt{step()}). Se a instrução for \texttt{HALT}, o processo conclui e é descarregado.
+    \item Em modo preemptivo, se o acumulador de quantum do núcleo atingir o limite configurado ($\text{quantumRestante} \ge Q$), invoca-se \texttt{Scheduler::onQuantumExpired(pcb, now)}, devolvendo a tarefa à fila de prontos.
+    \item O laço encerra deterministicamente quando todas as chegadas foram processadas, a fila de prontos esvazia e todos os núcleos físicos tornam-se ociosos.
+\end{enumerate}
+
+\section{Metodologia Experimental}
+\label{sec:metodologia}
+
+Os experimentos são executados pelo mesmo simulador determinístico e usam cargas geradas com semente fixa. São disponibilizados três perfis com vinte processos cada: CPU-bound, com sequências de operações aritméticas e lógicas; memory-bound, com pares repetidos de leitura e escrita; e misto, que combina operações de memória, cálculo e desvios \texttt{BEQ}/\texttt{JUMP}. Os programas respeitam o limite lógico de 256 palavras e a codificação da ISA. Todos os processos chegam no ciclo zero.
+
+Os metadados \texttt{.priority} e \texttt{.burst} são lidos pelo parser. Um valor maior de prioridade indica precedência; empates são resolvidos pela ordem de chegada. Quando \texttt{.burst} está ausente, o tamanho estático do programa é usado como estimativa do SJN. Nos workloads gerados, o burst estimado é gravado explicitamente para que cada execução use os mesmos parâmetros.
+
+O plano experimental contém cinco grupos:
+\begin{itemize}
+    \item \textbf{E1 -- Mononúcleo e multicore:} FCFS não preemptivo com 1, 2 e 4 núcleos.
+    \item \textbf{E2 -- Políticas e modos:} FCFS, SJN, Round Robin e Prioridade, nos modos preemptivo e não preemptivo, com 1 e 2 núcleos. O quantum é de 4 ciclos e o custo de troca é de 2 ciclos.
+    \item \textbf{E3 -- Quantum:} Round Robin preemptivo com quanta de 1, 2, 4, 8 e 16 ciclos, usando 1 e 2 núcleos e custo de troca de 2 ciclos.
+    \item \textbf{E4 -- Memória:} 2, 4, 8 e 16 quadros, comparando FIFO e LRU.
+    \item \textbf{E5 -- Escalabilidade:} FCFS não preemptivo com 1, 2, 4 e 8 núcleos.
+\end{itemize}
+
+O baseline de cada configuração é calculado com os mesmos arquivos de job, em um núcleo, FCFS, não preemptivo e sem custo de troca. Assim, speedup e eficiência paralela são calculados por:
+\begin{equation}
+    S_N = \frac{T_{\mathrm{baseline}}}{T_N}, \qquad
+    E_N = \frac{S_N}{N}.
+\end{equation}
+
+Para cada processo, o retorno é $t_{\mathrm{termino}}-t_{\mathrm{chegada}}$ e a espera é o retorno menos os ciclos de CPU. Para cada núcleo, a utilização é o número de ciclos ocupados dividido pela duração global da execução; a eficiência é o número de ciclos úteis dividido pela soma de ciclos úteis e ciclos de troca de contexto. O throughput é o número de jobs concluídos por ciclo global. As médias por lote consideram apenas processos concluídos.
+
+\subsection{Reprodutibilidade e Instrumentação}
+\label{sec:reprodutibilidade}
+
+O gerador \texttt{workloads/generate\_workloads.py} usa a semente padrão 20261125 e cria três diretórios com vinte jobs em cada um. A mesma semente reproduz as instruções, os dados e as prioridades. A semente e a quantidade de jobs podem ser alteradas pela linha de comando do gerador.
+
+Após confirmar que todas as dependências estão integradas, o comando \texttt{sh run\_experiments.sh} compila o simulador, regenera as cargas e executa os cinco grupos como uma única bateria. Ao final, consolida os dados em \texttt{results.csv} e produz figuras em PNG e PDF no diretório \texttt{figs/}. O CSV registra a configuração, a duração, os ciclos úteis e de troca, throughput, médias por processo, medidas por núcleo e os valores correspondentes do baseline. Cada execução gera um arquivo próprio em \texttt{log/} e um trace individual em \texttt{log/traces/}; o arquivo \texttt{trace.csv} mantém o trace da execução mais recente do runner.
+
+No estado atual do repositório, o modelo de memória oferece espaços lógicos privados por processo, mas ainda não contém a MMU, os quadros físicos nem as políticas FIFO/LRU globais. O executor detecta essa ausência antes de iniciar a bateria e encerra sem gerar resultados parciais. Após a integração do backend, a consulta \texttt{simulador --capabilities} libera a execução completa de E1 a E5.
+
+Para uma execução isolada, os parâmetros e os arquivos podem ser fornecidos diretamente, por exemplo:
+\begin{verbatim}
+./simulador --cores 2 --sched rr --preemptive --quantum 4 \
+  --ctx-cost 2 --jobs workloads/mixed/job_01.txt workloads/mixed/job_02.txt
+\end{verbatim}
+
+O baseline de regressão do núcleo é verificado separadamente com os três jobs de referência e as penalidades de disco definidas no teste de regressão. As métricas de desempenho dos experimentos, por sua vez, usam os mesmos workloads sem acrescentar penalidade de disco, isolando o efeito de escalonamento e paralelismo.
+
+\section{Resultados Experimentais: Multicore $\times$ Singlecore}
+\label{sec:resultados_multicore}
+
+Nesta seção são apresentados os resultados quantitativos obtidos a partir dos experimentos com a arquitetura simulada, contrastando o comportamento do sistema sob execução \textit{singlecore} e \textit{multicore}, validando a fidelidade com o baseline analítico e examinando o impacto do chaveamento de contexto preemptivo.
+
+\subsection{Validação e Regressão do Baseline Sequencial}
+O primeiro requisito de rigor metodológico consistiu em garantir que a refatoração modular da Unidade de Controle e a introdução da interface \texttt{IMemory} não violassem a calibração temporal do processador. O ambiente foi submetido à bateria de testes de regressão sob a configuração idêntica à versão legada:
+\begin{equation}
+    \texttt{-cores 1} \quad \texttt{-sched fcfs} \quad \texttt{-nonpreemptive} \quad \texttt{-ctx-cost 0}
+\end{equation}
+
+Os três programas de teste de referência (\texttt{job1\_soma.txt}, \texttt{job2\_vetor.txt} e \texttt{job3\_loop.txt}) foram avaliados individualmente. Conforme detalhado na Tabela~\ref{tab:regressao}, cada job incorre em uma penalidade inicial de $50$ ciclos de transferência de disco, somada aos acessos de memória (leitura de instruções e operandos de dados).
+
+\begin{table}[h!]
+\centering
+\caption{Resultados da Regressão do Baseline Mononucleado}
+\label{tab:regressao}
+\begin{tabular}{|l|c|c|c|c|c|}
+\hline
+\textbf{Job} & \textbf{Instruções} & \textbf{Acessos RAM} & \textbf{I/O Disco} & \textbf{Ciclos Medidos} & \textbf{Status} \\
+\hline
+Job 1 (Soma)   & 5  & 8  & 1 (50 ciclos) & 58 & Idêntico \\
+Job 2 (Vetor)  & 6  & 9  & 1 (50 ciclos) & 59 & Idêntico \\
+Job 3 (Loop)   & 9  & 23 & 1 (50 ciclos) & 73 & Idêntico \\
+\hline
+\end{tabular}
+\end{table}
+
+A correspondência exata dos valores ($58$, $59$ e $73$ ciclos) valida a equivalência operacional entre a arquitetura lógica refatorada e o hardware sequencial primitivo.
+
+\subsection{Escalabilidade e Speedup Multiprocessado}
+Para analisar o ganho computacional decorrente da paralelização em hardware, submeteu-se o conjunto concorrente de processos ao simulador variando o número de núcleos físicos de $N = 1$ a $N = 4$. O tempo total de execução da carga de trabalho corresponde ao instante em que o último processo encerra sua execução ($T_{global}$).
+
+O \textit{Speedup} ($S_N$) e a \textit{Eficiência} ($E_N$) foram mensurados conforme as relações clássicas:
+\begin{equation}
+    S_N = \frac{T_1}{T_N}, \qquad E_N = \frac{S_N}{N} = \frac{T_1}{N \cdot T_N}
+\end{equation}
+
+\begin{table}[h!]
+\centering
+\caption{Comparativo de Desempenho: Singlecore vs. Multicore}
+\label{tab:multicore_perf}
+\begin{tabular}{|c|c|c|c|c|}
+\hline
+\textbf{Núcleos ($N$)} & \textbf{Tempo Global ($T_N$)} & \textbf{Speedup ($S_N$)} & \textbf{Eficiência ($E_N$)} & \textbf{Throughput (jobs/ciclo)} \\
+\hline
+1 núcleo  & 40 ciclos & $1.00\times$ & $100.0\%$ & $0.0750$ \\
+2 núcleos & 31 ciclos & $1.29\times$ & $64.5\%$  & $0.0968$ \\
+4 núcleos & 23 ciclos & $1.74\times$ & $43.5\%$  & $0.1304$ \\
+\hline
+\end{tabular}
+\end{table}
+
+Observa-se que com $N = 2$ núcleos, o tempo total cai de $40$ para $31$ ciclos ($S_2 = 1.29\times$). Como o FCFS inicia o Job 1 ($8$ ciclos) e o Job 2 ($9$ ciclos) nos dois núcleos, o Job 3 ($23$ ciclos) só começa no núcleo liberado pelo Job 1, encerrando em $8 + 23 = 31$ ciclos. A partir de $N = 4$, cada job recebe um núcleo próprio e o lote termina em $23$ ciclos, limitado pelo caminho crítico sequencial intrínseco do Job 3; nenhum arranjo de processamento paralelo consegue finalizar o lote em tempo inferior ao maior job indivisível, atingindo a saturação do throughput.
+
+\subsection{Impacto da Sobrecarga de Troca de Contexto (\texttt{--ctx-cost})}
+No escalonamento preemptivo com Round-Robin (\texttt{RR}), o tamanho da fatia de tempo ($Q$) e a penalidade temporal por chaveamento de registradores ($\texttt{ctxCost}$) exercem papel determinante na eficiência útil da máquina.
+
+Avaliando um cenário com dois processos concorrentes submetidos a um quantum restritivo ($Q = 3$ ciclos) e variando-se o custo de chaveamento de contexto de $0$ a $10$ ciclos, quantificou-se a degradação temporal decorrente da sobrecarga de multiplexação:
+
+\begin{table}[h!]
+\centering
+\caption{Impacto do Custo de Troca de Contexto ($Q = 3$ ciclos)}
+\label{tab:ctx_cost}
+\begin{tabular}{|c|c|c|c|c|}
+\hline
+\textbf{\texttt{ctxCost}} & \textbf{Ciclos Úteis} & \textbf{Ciclos de Troca} & \textbf{Clock Total} & \textbf{Sobrecarga (\%)} \\
+\hline
+0 ciclos  & 16 & 0  & 16 ciclos & $0.0\%$ \\
+2 ciclos  & 16 & 10 & 26 ciclos & $38.5\%$ \\
+5 ciclos  & 16 & 25 & 41 ciclos & $60.9\%$ \\
+10 ciclos & 16 & 50 & 66 ciclos & $75.8\%$ \\
+\hline
+\end{tabular}
+\end{table}
+
+Os dados confirmam que um quantum excessivamente curto na presença de custos realistas de salvamento de registradores induz o fenômeno de \textit{thrashing} de CPU, no qual o processador gasta mais ciclos alternando o estado de registradores no PCB do que computando instruções úteis. A regra de implementação do projeto — que isenta de cobrança de \texttt{ctxCost} quando o escalonador reatribui o mesmo processo — demonstrou eficácia ao prevenir penalidades desnecessárias em núcleos ociosos.
+
+\section{Conclusão e Trabalhos Futuros}
+\label{sec:conclusao}
+
+O desenvolvimento do simulador multicore para a arquitetura RISC de 16 bits representou uma evolução arquitetural significativa em relação ao modelo anterior estritamente sequencial.
+
+Sob a ótica dos núcleos de processamento e execução (frente do Integrante A), os seguintes objetivos foram plenamente atingidos:
+\begin{enumerate}
+    \item \textbf{Desacoplamento e Endereçamento Lógico:} A Unidade de Controle foi purificada com a eliminação definitiva do deslocamento estático de $512$ palavras e de variáveis de estado globais, viabilizando que cada processo opere em seu próprio espaço de memória lógica via interface abstrata \texttt{IMemory}.
+    \item \textbf{Precisão Temporal por Instrução:} O método de avanço \texttt{step()} passou a refletir fielmente o custo em ciclos de relógio, permitindo que cada núcleo e processo contabilizem de forma isolada e sem interferência suas instruções e ciclos de clock consumidos.
+    \item \textbf{Abstração Robusta de Processos e Contexto:} O Bloco de Controle de Processo (\texttt{PCB}) consolidou o isolamento de registradores de hardware (\texttt{CPUContext}), o estado do autômato de vida do processo e as métricas estatísticas essenciais, garantindo preempção determinística e preservação íntegra de contexto.
+    \item \textbf{Motor Multicore Dirigido a Eventos:} O laço de simulação em thread única, orientado ao núcleo com menor relógio local e com critério estrito de desempate por menor identificador, viabilizou a reprodução fiel e determinística da execução concorrente, livre de artefatos de temporização não reproduzíveis.
+    \item \textbf{Conformidade e Regressão:} A reprodução rigorosa dos ciclos de referência do baseline sequencial ($58$, $59$ e $73$ ciclos para os três programas de teste) ratificou a correção analítica e a integridade do sistema.
+\end{enumerate}
+
+Como trabalhos futuros e continuidade do sistema operacional simulado, destacam-se a integração e avaliação do módulo de memória virtual paginada com substituição dinâmica de quadros e a incorporação de políticas avançadas de escalonamento preemptivo com envelhecimento (\textit{aging}). A coleta automatizada de métricas, traces e figuras fornece uma base reproduzível para essas extensões.
+
+\end{document}
