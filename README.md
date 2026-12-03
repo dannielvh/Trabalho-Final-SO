@@ -86,7 +86,7 @@ sh run_experiments.sh
 
 O gerador usa apenas a biblioteca padrão do Python. Para produzir as figuras, instale o Matplotlib com `python3 -m pip install -r requirements.txt`.
 
-O script executa E1 (singlecore/multicore), E2 (políticas e modos), E3 (quantum), E4 (quadros e FIFO/LRU) e E5 (escalabilidade) como uma única bateria. Antes de gerar workloads ou abrir arquivos de saída, verifica se `simulador --capabilities` confirma o backend paginado (`paging=1`, `replacement=1`); sem essa capacidade, a bateria é cancelada para não gerar resultados parciais.
+O script executa E1 (singlecore/multicore), E2 (políticas e modos), E3 (quantum), E4 (quadros e FIFO/LRU, com páginas de 8 palavras via `--offset-bits 3`) e E5 (escalabilidade) como uma única bateria. Antes de gerar workloads ou abrir arquivos de saída, verifica se `simulador --capabilities` confirma o backend paginado (`paging=1`, `replacement=1`); sem essa capacidade, a bateria é cancelada para não gerar resultados parciais.
 
 Os parâmetros `--frames`, `--offset-bits` e `--repl` controlam de fato a memória paginada. Sem `--frames`, o número de quadros é igual ao total de páginas dos processos e não há substituições. Consulte `./simulador --capabilities` para verificar as capacidades disponíveis.
 
@@ -139,7 +139,7 @@ A documentação em `docs/fase1/` descreve a implementação legada da Fase 1. O
 
 1. **Atualizar a documentação da Fase 1:** incluir errata sobre o endereçamento lógico e a memória paginada, ou manter `docs/fase1/` explicitamente como registro histórico.
 2. **Atualizar o manual do Assembly:** documentar `.priority`/`.burst` e o endereçamento lógico do simulador atual, caso o manual deva descrever a versão vigente.
-3. **Cargas multipágina:** ampliar os workloads para que processos ocupem mais de uma página, permitindo distinguir empiricamente FIFO e LRU (hoje as decisões coincidem porque cada job usa uma única página).
+3. **Cargas multipágina (atendido no E4):** a bateria E4 usa `--offset-bits 3` (páginas de 8 palavras), tornando os processos multipágina; com 2 quadros o LRU reduz as faltas médias de 267,3 para 202,3. Resta ampliar os workloads com acessos não sequenciais para explorar *thrashing*.
 4. **Bloqueio por E/S e envelhecimento:** modelar espera por disco e políticas de prioridade com envelhecimento (*aging*).
 
 ## Verificação rápida

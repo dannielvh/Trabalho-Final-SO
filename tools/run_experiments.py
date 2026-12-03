@@ -71,7 +71,8 @@ def main() -> int:
 
     def run(profile: str, experiment: str, cores: int, scheduler: str,
             preemptive: bool = False, quantum: int = 10, ctx_cost: int = 0,
-            frames: int | None = None, replacement: str | None = None) -> None:
+            frames: int | None = None, replacement: str | None = None,
+            offset_bits: int | None = None) -> None:
         nonlocal run_count, last_trace
         files = workload_files(profile)
         if not files:
@@ -85,10 +86,14 @@ def main() -> int:
             command.extend(["--frames", str(frames)])
         if replacement is not None:
             command.extend(["--repl", replacement])
+        if offset_bits is not None:
+            command.extend(["--offset-bits", str(offset_bits)])
         mode = "preemptive" if preemptive else "nonpreemptive"
         trace_name = f"{experiment}_{profile}_c{cores}_{scheduler}_{mode}_q{quantum}_ctx{ctx_cost}"
         if frames is not None:
             trace_name += f"_f{frames}_{replacement or 'fifo'}"
+        if offset_bits is not None:
+            trace_name += f"_ob{offset_bits}"
         last_trace = ROOT / "log" / "traces" / f"{trace_name}.csv"
         command.extend(["--trace", str(last_trace)])
         result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
@@ -116,10 +121,13 @@ def main() -> int:
             for quantum in (1, 2, 4, 8, 16):
                 run(profile, "E3", cores, "rr", True, quantum=quantum, ctx_cost=2)
 
+    # offset-bits menor que 8 torna os processos multipágina, permitindo que
+    # FIFO e LRU tomem decisões diferentes sob pressão de quadros.
     for profile in profiles:
         for frames in (2, 4, 8, 16):
             for replacement in ("fifo", "lru"):
-                run(profile, "E4", 1, "fcfs", frames=frames, replacement=replacement)
+                run(profile, "E4", 1, "fcfs", frames=frames, replacement=replacement,
+                    offset_bits=3)
 
     for profile in profiles:
         for cores in (1, 2, 4, 8):
