@@ -51,11 +51,10 @@ As principais contribuições são: a implementação de um simulador multicore 
 O código-fonte completo, os scripts de reprodução e as instruções de compilação estão disponíveis no repositório público \url{https://github.com/WilliamDLeao/Trabalho-Final-SO}. O projeto requer um compilador C++17 (\texttt{g++}) e, opcionalmente, Python~3 com Matplotlib para gerar as figuras. A compilação e a execução completa são obtidas exatamente com:
 \begin{verbatim}
 make            # compila o simulador
-make test       # executa as 12 suites de teste
-sh run_experiments.sh   # executa E1-E5 e gera results.csv
-                        # e as figuras em figs/
+make test       # 12 suites de teste
+sh run_experiments.sh  # E1-E5: CSV/figs
 \end{verbatim}
-Para uma execução manual, basta \texttt{./simulador --help} ou, por exemplo, \texttt{./simulador --cores 2 --sched rr --preemptive --quantum 4 --ctx-cost 2}.
+Para uma execução manual, basta \texttt{./simulador --help} ou, por exemplo, \texttt{./simulador} \texttt{--cores 2} \texttt{--sched rr} \texttt{--preemptive} \texttt{--quantum 4} \texttt{--ctx-cost 2}.
 
 O restante do documento está organizado em fundamentação teórica, arquitetura multicore, gerência de memória, escalonamento, metodologia experimental, resultados e conclusão.
 
@@ -117,17 +116,17 @@ A Figura~\ref{fig:ciclo} sintetiza o ciclo de instrução resultante: a busca l�
 \begin{figure}[h!]
 \centering
 \begin{tikzpicture}[
-  node distance=5mm,
+  node distance=4mm,
   box/.style={draw, rounded corners, align=center, font=\scriptsize,
-              minimum height=7mm, text width=42mm},
-  arr/.style={-{Latex[length=2mm]}, thick}
+              minimum height=7mm, text width=46mm, inner sep=2pt},
+  arr/.style={-{Latex[length=1.8mm]}, thick}
 ]
-\node[box] (fetch) {\texttt{fetch()}: lê instrução da \texttt{IMemory} e incrementa o PC};
-\node[box, below=of fetch] (decode) {\texttt{decode()}: opcode [15:12], Rd [11:8], Rf1 [7:4], Rf2 [3:0]};
-\node[box, below=of decode] (dispatch) {\texttt{execute()}: despacha conforme o opcode};
-\node[box, below=of dispatch] (mem) {\texttt{LOAD}/\texttt{STORE}: leitura/escrita via \texttt{IMemory}};
-\node[box, below=of mem] (ula) {\texttt{ADD}/\texttt{SUB}/\texttt{AND}/\texttt{OR}: ULA sobre registradores};
-\node[box, below=of ula] (ctrl) {\texttt{BEQ}/\texttt{JUMP}: atualização do PC};
+\node[box] (fetch) {\texttt{fetch()}: lê a instrução\\e incrementa o PC};
+\node[box, below=of fetch] (decode) {\texttt{decode()}: separa opcode,\\Rd, Rf1, Rf2 e endereço};
+\node[box, below=of decode] (dispatch) {\texttt{execute()}: despacho\\conforme o opcode};
+\node[box, below=of dispatch] (mem) {\texttt{LOAD}/\texttt{STORE}: acesso via\\\texttt{IMemory}};
+\node[box, below=of mem] (ula) {\texttt{ADD}/\texttt{SUB}/\texttt{AND}/\texttt{OR}:\\ULA sobre registradores};
+\node[box, below=of ula] (ctrl) {\texttt{BEQ}/\texttt{JUMP}:\\atualiza o PC};
 \node[box, below=of ctrl] (halt) {\texttt{HALT}: encerra o processo};
 \foreach \a/\b in {fetch/decode,decode/dispatch,dispatch/mem,mem/ula,ula/ctrl,ctrl/halt}
     \draw[arr] (\a) -- (\b);
@@ -140,7 +139,7 @@ A Figura~\ref{fig:ciclo} sintetiza o ciclo de instrução resultante: a busca l�
 O suporte à multiprogramação preemptiva exige a preservação atômica do estado de cada tarefa. A estrutura \texttt{PCB} foi desenhada para concentrar:
 \begin{itemize}
     \item \textbf{Contexto de Hardware (\texttt{CPUContext}):} Vetor estático dos registradores gerais ($R0 \dots R7$), o Program Counter (\texttt{PC}), o Instruction Register (\texttt{IR}) e a flag indicadora de \texttt{HALT}.
-    \item \textbf{Estado do Processo:} Representado pela máquina de estados finitos $\mathcal{S} = \{\text{NOVO}, \text{PRONTO}, \text{EXECUTANDO}, \text{BLOQUEADO}, \text{TERMINADO}\}$.
+    \item \textbf{Estado do Processo:} Representado pela máquina de estados finitos $\mathcal{S} = \{$NOVO, PRONTO, EXECUTANDO, BLOQUEADO, TERMINADO$\}$.
     \item \textbf{Mapeamento de Memória:} Instância da tabela de páginas (\texttt{PageTable}), permitindo à Unidade de Gerenciamento de Memória (MMU) traduzir blocos lógicos para quadros físicos na memória principal.
     \item \textbf{Métricas e Escalonamento:} Prioridade estática, estimativa de \textit{burst}, instantes de chegada ($t_{chegada}$), primeira execução ($t_{primeira}$), término ($t_{termino}$), ciclos úteis de CPU ($T_{cpu}$) e contador de trocas de contexto sofridas ($N_{trocas}$).
 \end{itemize}
@@ -167,8 +166,9 @@ A execução concorrente de múltiplos núcleos foi implementada através de um 
 
 A política de despacho temporal opera sob a seguinte regra invariante:
 \begin{equation}
-    c^* = \arg\min_{c \in \mathcal{C}} \left( \text{Core}_c.\text{relogioLocal} \right), \quad \text{com desempate por menor } c
+    c^* = \arg\min_{c \in \mathcal{C}} \left( \text{Core}_c.\text{relogioLocal} \right)
 \end{equation}
+com desempate pelo menor índice $c$.
 
 A cada iteração:
 \begin{enumerate}
@@ -186,24 +186,25 @@ A Figura~\ref{fig:fluxograma} resume o fluxo de controle e de dados entre os mó
 \begin{figure}[h!]
 \centering
 \begin{tikzpicture}[
-  node distance=7mm and 8mm,
+  node distance=5mm and 5mm,
   box/.style={draw, rounded corners, align=center, font=\scriptsize,
-              minimum height=8mm, text width=23mm},
-  arr/.style={-{Latex[length=2mm]}, thick}
+              minimum height=7mm, text width=20mm, inner sep=2pt},
+  wide/.style={box, text width=32mm},
+  arr/.style={-{Latex[length=1.8mm]}, thick}
 ]
-\node[box] (sched) {Escalonador\\FCFS/SJN/RR/Prioridade};
-\node[box, below=of sched] (core) {Núcleos (\texttt{Core})\\CPU = ULA + UC + Registradores};
-\node[box, below=of core] (pcb) {PCB / Contexto\\R0--R7, PC, IR, HALT};
-\node[box, right=of core] (mmu) {MMU\\Tabela de Páginas};
-\node[box, right=of mmu] (mem) {MemorySystem\\PhysicalMemory\\Quadros compartilhados};
-\node[box, below=of mem] (back) {ProcessMemory\\(\textit{backing store} lógico)};
-\node[box, left=of core] (trace) {Métricas, log\\e trace};
+\node[wide] (sched) {Escalonador\\FCFS/SJN/RR/Prioridade};
+\node[wide, below=of sched] (core) {Núcleos (\texttt{Core})\\CPU + ULA + UC + Reg.};
+\node[box, below=6mm of core, xshift=-27mm] (pcb) {PCB / Contexto\\R0--R7, PC, IR, HALT};
+\node[box, below=6mm of core] (mmu) {MMU\\Tabela de Páginas};
+\node[box, below=6mm of core, xshift=27mm] (trace) {Métricas, log\\e trace};
+\node[wide, below=of mmu] (mem) {MemorySystem\\PhysicalMemory\\Quadros físicos compartilhados};
+\node[wide, below=of mem] (back) {ProcessMemory\\(\textit{backing store} lógico)};
 \draw[arr] (sched) -- (core);
 \draw[arr] (core) -- (pcb);
 \draw[arr] (core) -- (mmu);
+\draw[arr] (core) -- (trace);
 \draw[arr] (mmu) -- (mem);
 \draw[arr] (mem) -- (back);
-\draw[arr] (core) -- (trace);
 \end{tikzpicture}
 \caption{Fluxograma dos módulos do simulador multicore e do caminho de acesso à memória paginada.}
 \label{fig:fluxograma}
@@ -342,7 +343,10 @@ Nesta seção são apresentados os resultados quantitativos obtidos a partir dos
 \subsection{Validação e Regressão do Baseline Sequencial}
 O primeiro requisito de rigor metodológico consistiu em garantir que a refatoração modular da Unidade de Controle e a introdução da interface \texttt{IMemory} não violassem a calibração temporal do processador. O ambiente foi submetido à bateria de testes de regressão sob a configuração idêntica à versão legada:
 \begin{equation}
-    \texttt{-cores 1} \quad \texttt{-sched fcfs} \quad \texttt{-nonpreemptive} \quad \texttt{-ctx-cost 0}
+    \begin{gathered}
+        \texttt{-cores 1}\quad \texttt{-sched fcfs}\\
+        \texttt{-nonpreemptive}\quad \texttt{-ctx-cost 0}
+    \end{gathered}
 \end{equation}
 
 Os três programas de teste de referência (\texttt{job1\_soma.txt}, \texttt{job2\_vetor.txt} e \texttt{job3\_loop.txt}) foram avaliados individualmente. Conforme detalhado na Tabela~\ref{tab:regressao}, cada job incorre em uma penalidade inicial de $50$ ciclos de transferência de disco, somada aos acessos de memória (leitura de instruções e operandos de dados).
