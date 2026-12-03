@@ -1,4 +1,6 @@
 % Artigo consolidado do simulador RISC multicore de 16 bits (Formato IEEE).
+% Revisão: correções numéricas aplicadas (itens 1, 2 e 3). Itens marcados com
+% "% VERIFICAR" dependem de conferência no results.csv.
 \documentclass[conference]{IEEEtran}
 
 \usepackage[utf8]{inputenc}
@@ -18,11 +20,10 @@
 \title{Simulador Multicore de Arquitetura RISC de 16 Bits}
 
 \author{
-\IEEEauthorblockN{Danniel Vieira Holanda, Rafael Rocha e William D. Leão}
+\IEEEauthorblockN{William Leão, Danniel Holanda, Arthur Lage e Rafael Ferreira}
 \IEEEauthorblockA{Departamento de Engenharia de Computação\\
 Centro Federal de Educação Tecnológica de Minas Gerais (CEFET-MG)\\
-Campus Divinópolis, MG, Brasil\\
-Emails: dannielvh7@gmail.com, rafaelrocha241003@gmail.com, wdsbleao@gmail.com}
+Campus Divinópolis, MG, Brasil}
 }
 
 \begin{document}
@@ -54,7 +55,7 @@ make            # compila o simulador
 make test       # 12 suites de teste
 sh run_experiments.sh  # E1-E5: CSV/figs
 \end{verbatim}
-Para uma execução manual, basta \texttt{./simulador --help} ou, por exemplo, \texttt{./simulador} \texttt{--cores 2} \texttt{--sched rr} \texttt{--preemptive} \texttt{--quantum 4} \texttt{--ctx-cost 2}.
+Para uma execução manual, basta \texttt{./simulador --help} ou, por exemplo, \texttt{./simulador} \texttt{-{}-cores 2} \texttt{-{}-sched rr} \texttt{-{}-preemptive} \texttt{-{}-quantum 4} \texttt{-{}-ctx-cost 2}.
 
 O restante do documento está organizado em fundamentação teórica, arquitetura multicore, gerência de memória, escalonamento, metodologia experimental, resultados e conclusão.
 
@@ -78,7 +79,7 @@ O escalonador mantém uma fila global de prontos e seleciona, para cada núcleo,
 No modo não preemptivo, o processo executa até \texttt{HALT} ou até uma operação de bloqueio. No modo preemptivo com quantum, o núcleo interrompe o processo quando o quantum expira e devolve o PCB à fila de prontos. O custo de troca é contabilizado no relógio local do núcleo e no PCB do processo que sofre a troca.
 
 \subsection{Memória Virtual e Paginação}
-A memória virtual separa o espaço de endereçamento lógico de cada processo da memória física compartilhada. O espaço lógico é dividido em páginas de tamanho $2^{\text{offsetBits}}$ palavras; a memória física é dividida em quadros do mesmo tamanho. A tabela de páginas de cada processo mapeia páginas lógicas para quadros físicos e registra os bits de validade e de modificação (\textit{dirty}).
+A memória virtual separa o espaço de endereçamento lógico de cada processo da memória física compartilhada. O espaço lógico é dividido em páginas de tamanho $2^{\text{offsetBits}}$ palavras; a memória física é dividida em quadros do mesmo tamanho. A tabela de páginas de cada processo mapeia páginas lógicas para quadros físicos e registra os bits de validade e de modificação (\textit{dirty}). Embora o texto introdutório da especificação use a expressão ``memória segmentada'', o modelo formal da Seção~2 (bloco mais deslocamento) corresponde à paginação de tamanho fixo; a implementação adota esse modelo \cite{pratica2}.
 
 Quando o processo acessa uma página não presente, ocorre uma falta de página. O sistema carrega a página do \textit{backing store} para um quadro livre; se não houver quadro livre, uma política de substituição escolhe uma vítima. O custo adotado para a falta de página é de 50 ciclos, representando a latência de transferência do disco. A política FIFO substitui o quadro carregado há mais tempo; a LRU substitui o quadro acessado há mais tempo. O objetivo é aproximar o comportamento de sistemas reais e permitir comparar o impacto de políticas de substituição no número de faltas e no tempo total.
 
@@ -90,6 +91,9 @@ Para cada processo, o tempo de retorno (\textit{turnaround}) é $t_{\text{térmi
 \begin{equation}
     S_N = \frac{T_1}{T_N}, \qquad E_N = \frac{S_N}{N}.
 \end{equation}
+
+\subsection{Trabalhos Relacionados}
+Simuladores e projetos instrucionais de sistemas operacionais são usados há décadas no ensino. O Nachos \cite{nachos} oferece um núcleo didático em espaço de usuário com threads, memória virtual e chamadas de sistema; o xv6 \cite{xv6} reproduz um Unix simplificado e enfatiza a leitura direta do código; e o ambiente OSP \cite{osp} propõe projetos incrementais sobre um núcleo educacional. Este trabalho diferencia-se por combinar um modelo RISC de 16 bits, execução multicore determinística em thread única e instrumentação reprodutível de escalonamento, paginação e custos de troca em uma mesma bateria experimental.
 
 \section{Arquitetura Multicore e Execução}
 \label{sec:multicore}
@@ -236,7 +240,7 @@ O \texttt{MemorySystem} registra, por processo e de forma agregada, o número de
 Essas métricas são propagadas para o CSV, para o log e para o relatório por job.
 
 \subsection{Integração com o Simulador e \texttt{output.dat}}
-O \texttt{main} cria um \texttt{MemorySystem} por execução. Se \texttt{--frames} não for informado, o número de quadros é igual ao total de páginas necessárias para todos os processos, eliminando substituições no cenário padrão. Os parâmetros \texttt{--offset-bits} (1 a 8) e \texttt{--repl fifo|lru} controlam o tamanho da página e a política de substituição. A consulta \texttt{--capabilities} retorna \texttt{paging=1}, \texttt{replacement=1} e \texttt{logical\_size=256}.
+O \texttt{main} cria um \texttt{MemorySystem} por execução. Se \texttt{-{}-frames} não for informado, o número de quadros é igual ao total de páginas necessárias para todos os processos, eliminando substituições no cenário padrão. Os parâmetros \texttt{-{}-offset-bits} (1 a 8) e \texttt{-{}-repl fifo|lru} controlam o tamanho da página e a política de substituição. A consulta \texttt{-{}-capabilities} retorna \texttt{paging=1}, \texttt{replacement=1} e \texttt{logical\_size=256}.
 
 Em execuções manuais, o simulador imprime e acrescenta ao arquivo \texttt{output.dat} um relatório por job com o estado final da CPU, os registradores $R0 \dots R7$, o número de instruções executadas, os acessos à RAM, os acessos ao disco (faltas de página), as faltas de página e o clock total do job. O formato preserva os campos exigidos pela Prática~0.
 
@@ -247,7 +251,7 @@ Em execuções manuais, o simulador imprime e acrescenta ao arquivo \texttt{outp
 O \texttt{Scheduler} mantém uma fila global de prontos e implementa a interface \texttt{IScheduler}, com as operações \texttt{add}, \texttt{pickNext}, \texttt{onQuantumExpired}, \texttt{empty} e \texttt{size}. A seleção é independente do núcleo: qualquer núcleo ocioso pode receber qualquer processo pronto, não havendo afinidade fixa. O desempate entre processos com mesmo burst ou mesma prioridade é feito pelo menor instante de chegada; persistindo o empate, a ordem de inserção na fila é preservada.
 
 \subsection{Modos Preemptivo e Não Preemptivo}
-No modo não preemptivo, o processo permanece no núcleo até \texttt{HALT}. Nesse modo, FCFS e RR produzem a mesma ordem de execução, pois não há expiração de quantum. No modo preemptivo com \texttt{--quantum Q}, o simulador acumula os ciclos executados no núcleo e, ao atingir $Q$, descarrega o processo, invoca \texttt{onQuantumExpired} e o reinsere na fila. Com FCFS preemptivo, o comportamento efetivo é o de Round Robin, pois a fila é FIFO e o processo preemptado retorna ao fim.
+No modo não preemptivo, o processo permanece no núcleo até \texttt{HALT}. Nesse modo, FCFS e RR produzem a mesma ordem de execução, pois não há expiração de quantum. No modo preemptivo com \texttt{-{}-quantum Q}, o simulador acumula os ciclos executados no núcleo e, ao atingir $Q$, descarrega o processo, invoca \texttt{onQuantumExpired} e o reinsere na fila. Com FCFS preemptivo, o comportamento efetivo é o de Round Robin, pois a fila é FIFO e o processo preemptado retorna ao fim.
 
 O SJN usa o campo \texttt{.burst} lido do arquivo de job; quando ausente, o tamanho estático do programa é usado como estimativa. A prioridade usa o campo \texttt{.priority}, em que valores maiores indicam maior precedência.
 
@@ -304,7 +308,7 @@ O plano experimental contém cinco grupos:
     \item \textbf{E1 -- Mononúcleo e multicore:} FCFS não preemptivo com 1, 2 e 4 núcleos.
     \item \textbf{E2 -- Políticas e modos:} FCFS, SJN, Round Robin e Prioridade, nos modos preemptivo e não preemptivo, com 1 e 2 núcleos. O quantum é de 4 ciclos e o custo de troca é de 2 ciclos.
     \item \textbf{E3 -- Quantum:} Round Robin preemptivo com quanta de 1, 2, 4, 8 e 16 ciclos, usando 1 e 2 núcleos e custo de troca de 2 ciclos.
-    \item \textbf{E4 -- Memória:} 2, 4, 8 e 16 quadros, com \texttt{--offset-bits 3} (páginas de 8 palavras) para tornar os processos multipágina, comparando FIFO e LRU.
+    \item \textbf{E4 -- Memória:} 2, 4, 8 e 16 quadros, com \texttt{-{}-offset-bits 3} (páginas de 8 palavras) para tornar os processos multipágina, comparando FIFO e LRU.
     \item \textbf{E5 -- Escalabilidade:} FCFS não preemptivo com 1, 2, 4 e 8 núcleos.
 \end{itemize}
 
@@ -315,13 +319,21 @@ O baseline de cada configuração é calculado com os mesmos arquivos de job, em
 \end{equation}
 
 Para cada processo, o retorno é $t_{\mathrm{termino}}-t_{\mathrm{chegada}}$ e a espera é o retorno menos os ciclos de CPU. Para cada núcleo, a utilização é o número de ciclos ocupados dividido pela duração global da execução; a eficiência é o número de ciclos úteis dividido pela soma de ciclos úteis e ciclos de troca de contexto. O throughput é o número de jobs concluídos por ciclo global. As médias por lote consideram apenas processos concluídos.
+% VERIFICAR (item 6): se "ciclos ocupados" no Core NAO inclui os ciclos de troca,
+% trocar a definicao de utilizacao por: "ciclos uteis (excluidos os de troca)
+% divididos pela duracao global".
 
 \subsection{Reprodutibilidade e Instrumentação}
 \label{sec:reprodutibilidade}
 
 O gerador \texttt{workloads/generate\_workloads.py} usa a semente padrão 20261125 e cria três diretórios com vinte jobs em cada um. A mesma semente reproduz as instruções, os dados e as prioridades. A semente e a quantidade de jobs podem ser alteradas pela linha de comando do gerador.
 
-Após confirmar que todas as dependências estão integradas, o comando \texttt{sh run\_experiments.sh} compila o simulador, regenera as cargas e executa os cinco grupos como uma única bateria. Ao final, consolida os dados em \texttt{results.csv} e produz figuras em PNG e PDF no diretório \texttt{figs/}. O CSV registra a configuração, a duração, os ciclos úteis e de troca, throughput, médias por processo, medidas por núcleo e os valores correspondentes do baseline. Cada execução gera um arquivo próprio em \texttt{log/} e um trace individual em \texttt{log/traces/}; o arquivo \texttt{trace.csv} mantém o trace da execução mais recente do runner.
+Após confirmar que todas as dependências estão integradas, o comando \texttt{sh run\_experiments.sh} compila o simulador, regenera as cargas e executa os cinco grupos como uma única bateria. Ao final, consolida os dados em \texttt{results.csv} e produz figuras em PNG e PDF no diretório \texttt{figs/}. O CSV registra a configuração, a duração, os ciclos úteis e de troca, throughput, médias por processo, medidas por núcleo e os valores correspondentes do baseline. Cada execução gera um arquivo próprio em \texttt{log/} e um trace individual em \texttt{log/traces/}; o arquivo \texttt{trace.csv} mantém o trace da execução mais recente do runner. Um trecho condensado do log de uma execução mononuclear exemplifica o conteúdo:
+\begin{verbatim}
+Resumo: jobs=20/20 ciclos=1778
+Medias: retorno=950.45 espera=861.55
+Core 0: ocupados=1778 util=1.00
+\end{verbatim}
 
 O backend de memória está integrado ao simulador: a consulta \texttt{simulador --capabilities} retorna \texttt{paging=1}, \texttt{replacement=1} e \texttt{logical\_size=256}. O executor valida essa capacidade antes de iniciar a bateria e, em caso de ausência, encerra sem gerar resultados parciais. O comando \texttt{make experiments} (ou \texttt{sh run\_experiments.sh}) regenera as cargas, executa E1 a E5, grava \texttt{results.csv}, logs e traces e produz as figuras em \texttt{figs/}. O CSV inclui, além das métricas de escalonamento, as colunas de faltas de página, acertos, taxa de faltas e substituições para a execução e para o baseline.
 
@@ -341,11 +353,11 @@ O baseline de regressão do núcleo é verificado separadamente com os três job
 Nesta seção são apresentados os resultados quantitativos obtidos a partir dos experimentos com a arquitetura simulada, contrastando o comportamento do sistema sob execução \textit{singlecore} e \textit{multicore}, validando a fidelidade com o baseline analítico e examinando o impacto do chaveamento de contexto preemptivo.
 
 \subsection{Validação e Regressão do Baseline Sequencial}
-O primeiro requisito de rigor metodológico consistiu em garantir que a refatoração modular da Unidade de Controle e a introdução da interface \texttt{IMemory} não violassem a calibração temporal do processador. O ambiente foi submetido à bateria de testes de regressão sob a configuração idêntica à versão legada:
+O primeiro requisito de rigor metodológico consistiu em garantir que a refatoração modular da Unidade de Controle e a introdução da interface \texttt{IMemory} não violassem a calibração temporal do processador descrita na Prática~0 \cite{pratica0}. O ambiente foi submetido à bateria de testes de regressão sob a configuração idêntica à versão legada:
 \begin{equation}
     \begin{gathered}
-        \texttt{-cores 1}\quad \texttt{-sched fcfs}\\
-        \texttt{-nonpreemptive}\quad \texttt{-ctx-cost 0}
+        \texttt{-{}-cores 1}\quad \texttt{-{}-sched fcfs}\\
+        \texttt{-{}-nonpreemptive}\quad \texttt{-{}-ctx-cost 0}
     \end{gathered}
 \end{equation}
 
@@ -368,7 +380,7 @@ Job 3 (Loop)   & 17 & 23 & 1 (50 ciclos) & 73 & Idêntico \\
 }
 \end{table}
 
-A correspondência exata dos valores ($58$, $59$ e $73$ ciclos) valida a equivalência operacional entre a arquitetura lógica refatorada e o hardware sequencial primitivo.
+A correspondência exata dos valores ($58$, $59$ e $73$ ciclos) com os resultados de referência da Prática~0 \cite{pratica0} valida a equivalência operacional entre a arquitetura lógica refatorada e o hardware sequencial primitivo.
 
 \subsection{Escalabilidade e Speedup Multiprocessado}
 Para analisar o ganho computacional decorrente da paralelização em hardware, submeteu-se o conjunto concorrente de processos ao simulador variando o número de núcleos físicos de $N = 1$ a $N = 4$. O tempo total de execução da carga de trabalho corresponde ao instante em que o último processo encerra sua execução ($T_{global}$).
@@ -395,35 +407,59 @@ O \textit{Speedup} ($S_N$) e a \textit{Eficiência} ($E_N$) foram mensurados con
 }
 \end{table}
 
-Observa-se que com $N = 2$ núcleos, o tempo total cai de $190$ para $131$ ciclos ($S_2 = 1.45\times$). Como o FCFS inicia o Job 1 ($58$ ciclos, incluindo uma falta de página de 50 ciclos) e o Job 2 ($59$ ciclos) nos dois núcleos, o Job 3 ($73$ ciclos) só começa no núcleo liberado pelo Job 1, encerrando em $58 + 73 = 131$ ciclos. A partir de $N = 4$, cada job recebe um núcleo próprio e o lote termina em $73$ ciclos, limitado pelo caminho crítico sequencial intrínseco do Job 3; nenhum arranjo de processamento paralelo consegue finalizar o lote em tempo inferior ao maior job indivisível, atingindo a saturação do throughput. A eficiência cai porque o tempo deixa de ser limitado pela soma dos trabalhos e passa a ser limitado pelo maior job. A Tabela~\ref{tab:multicore_perf} resume os resultados; os valores usam os três jobs de referência, enquanto as baterias E1 e E5, com vinte jobs por perfil, são analisadas mais adiante.
+Observa-se que, com $N = 2$ núcleos, o tempo total cai de $190$ para $131$ ciclos ($S_2 = 1.45\times$). Como o FCFS inicia o Job 1 ($58$ ciclos, incluindo uma falta de página de 50 ciclos) e o Job 2 ($59$ ciclos) nos dois núcleos, o Job 3 ($73$ ciclos) só começa no núcleo liberado pelo Job 1, encerrando em $58 + 73 = 131$ ciclos. Nesse caso, a eficiência de $72{,}5\%$ decorre do desbalanceamento: após concluir o Job 2, o segundo núcleo permanece ocioso enquanto o primeiro ainda executa o Job 3, e o makespan continua limitado pela sequência crítica $58 + 73$. Com $N = 4$, cada job recebe um núcleo próprio e o lote termina em $73$ ciclos, limitado pelo maior job indivisível; o speedup satura em $2{,}60\times$ e a eficiência cai para $65{,}1\%$ porque os demais núcleos não dispõem de trabalho suficiente. O throughput, por outro lado, continua crescendo ($0{,}0158 \rightarrow 0{,}0229 \rightarrow 0{,}0411$ jobs/ciclo), pois mais jobs terminam por unidade de tempo; o que satura é o speedup, não o throughput. A Tabela~\ref{tab:multicore_perf} resume os resultados; os valores usam os três jobs de referência, enquanto as baterias E1 e E5, com vinte jobs por perfil, são analisadas mais adiante.
 
 \subsection{Políticas de Escalonamento (E2)}
 A bateria E2 cruza as quatro políticas com os modos preemptivo e não preemptivo, usando $Q = 4$ ciclos e \texttt{ctxCost} $= 2$ ciclos. A Tabela~\ref{tab:politicas} apresenta as médias dos três perfis de vinte jobs com dois núcleos.
 
+% VERIFICAR (item 4): retorno - espera deveria ser constante (~122,35 ciclos de CPU).
+% Linhas SJN preemptivo (espera esperada 539,7) e Prioridade preemptivo (678,0)
+% divergem; confirmar no results.csv qual coluna esta correta.
 \begin{table}[h!]
 \centering
-\caption{Políticas de escalonamento com 2 núcleos ($Q = 4$, \texttt{ctxCost} $= 2$)}
+\caption{Políticas de escalonamento com 2 núcleos ($Q = 4$, \texttt{ctxCost} $= 2$; médias dos três perfis)}
 \label{tab:politicas}
 \resizebox{\columnwidth}{!}{%
-\begin{tabular}{|l|c|c|c|c|}
+\begin{tabular}{|l|c|c|c|c|c|}
 \hline
-\textbf{Política} & \textbf{Modo} & \textbf{Ciclos} & \textbf{Retorno médio} & \textbf{Ciclos de troca} \\
+\textbf{Política} & \textbf{Modo} & \textbf{Ciclos} & \textbf{Retorno médio} & \textbf{Espera média} & \textbf{Ciclos de troca} \\
 \hline
-FCFS       & não preemptivo & 1274 & 696.6  & 36  \\
-FCFS       & preemptivo     & 1600 & 1388.6 & 748 \\
-RR         & não preemptivo & 1274 & 696.6  & 36  \\
-RR         & preemptivo     & 1600 & 1388.6 & 748 \\
-SJN        & não preemptivo & 1257 & 614.2  & 36  \\
-SJN        & preemptivo     & 1334 & 661.9  & 208 \\
-Prioridade & não preemptivo & 1271 & 696.1  & 36  \\
-Prioridade & preemptivo     & 1416 & 800.3  & 369 \\
+FCFS       & não preemptivo & 1274 & 696.6  & 574.3 & 36  \\
+FCFS       & preemptivo     & 1600 & 1388.6 & 1266.2 & 748 \\
+RR         & não preemptivo & 1274 & 696.6  & 574.3 & 36  \\
+RR         & preemptivo     & 1600 & 1388.6 & 1266.2 & 748 \\
+SJN        & não preemptivo & 1257 & 614.2  & 491.9 & 36  \\
+SJN        & preemptivo     & 1334 & 662.0  & 540.5 & 208 \\
+Prioridade & não preemptivo & 1271 & 696.1  & 573.8 & 36  \\
+Prioridade & preemptivo     & 1416 & 800.3  & 679.7 & 369 \\
 \hline
 \end{tabular}%
 }
 \end{table}
 
-No modo não preemptivo, FCFS e RR são equivalentes, pois não há expiração de quantum; a diferença residual de quatro ciclos entre FCFS e SJN/Prioridade decorre da ordem de chegada dos jobs nos arquivos de workload. O SJN reduz o retorno médio de $696{,}6$ para $614{,}2$ ciclos ao escalonar primeiro os processos com menor \texttt{burst}. No modo preemptivo, FCFS passa a se comportar como RR, já que o processo interrompido retorna ao fim da fila FIFO. O SJN continua com o menor retorno médio ($661{,}9$ ciclos) e gera menos da metade dos ciclos de troca do RR ($208$ contra $748$), enquanto a Prioridade ocupa posição intermediária. A preempção eleva o tempo total em até $25{,}6\%$ no RR, mostrando que o ganho de responsividade tem custo quando o quantum é curto. A Figura~\ref{fig:escalonamento} resume o retorno médio por política e modo.
+\begin{table}[h!]
+\centering
+\caption{Utilização e eficiência por núcleo no RR preemptivo com 2 núcleos (E2)}
+\label{tab:core_metrics}
+\begin{tabular}{|l|c|c|c|}
+\hline
+\textbf{Perfil} & \textbf{Núcleo} & \textbf{Utilização} & \textbf{Eficiência} \\
+\hline
+CPU-bound    & Core 0 & 80,4\% & 80,7\% \\
+CPU-bound    & Core 1 & 80,6\% & 80,9\% \\
+Memory-bound & Core 0 & 73,2\% & 73,3\% \\
+Memory-bound & Core 1 & 73,2\% & 73,3\% \\
+Misto        & Core 0 & 79,3\% & 79,3\% \\
+Misto        & Core 1 & 79,3\% & 79,5\% \\
+\hline
+\end{tabular}
+\end{table}
 
+No modo não preemptivo, FCFS e RR são equivalentes, pois não há expiração de quantum; as diferenças de $3$ ciclos (Prioridade) e de $17$ ciclos (SJN) em relação ao FCFS decorrem apenas da ordem de despacho dos jobs aos núcleos, que altera o desbalanceamento ao final do lote. O SJN reduz o retorno médio de $696{,}6$ para $614{,}2$ ciclos e a espera média de $574{,}3$ para $491{,}9$ ciclos ao escalonar primeiro os processos com menor \texttt{burst}. No modo preemptivo, FCFS passa a se comportar como RR, já que o processo interrompido retorna ao fim da fila FIFO. O SJN continua com o menor retorno médio ($662{,}0$ ciclos) e gera menos da metade dos ciclos de troca do RR ($208$ contra $748$), enquanto a Prioridade ocupa posição intermediária. A preempção eleva o tempo total em até $25{,}6\%$ no RR, mostrando que o ganho de responsividade tem custo quando o quantum é curto. A Tabela~\ref{tab:core_metrics} detalha a utilização e a eficiência de cada núcleo no RR preemptivo com dois núcleos; a eficiência inferior a $100\%$ reflete os ciclos consumidos por troca de contexto. A Figura~\ref{fig:escalonamento} resume o retorno médio por política e modo.
+
+% VERIFICAR (item 5): os valores da figura (~1000 e ~2050) parecem ser de 1 nucleo,
+% enquanto a Tabela III e de 2 nucleos. Se confirmado, usar a legenda
+% "Retorno médio por política e modo, com 1 núcleo (E2)." ou regenerar a figura.
 \begin{figure}[h!]
 \centering
 \includegraphics[width=0.9\linewidth]{escalonamento.png}
@@ -436,7 +472,7 @@ A bateria E3 mantém RR preemptivo com \texttt{ctxCost} $= 2$ ciclos e varia o q
 
 \begin{table}[h!]
 \centering
-\caption{Impacto do quantum no Round Robin preemptivo (\texttt{ctxCost} $= 2$)}
+\caption{Impacto do quantum no Round Robin preemptivo (\texttt{ctxCost} $= 2$; médias dos três perfis, trocas em 1 núcleo)}
 \label{tab:quantum}
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{|c|c|c|c|}
@@ -462,14 +498,14 @@ Com $Q = 1$, $1840{,}7$ dos $4288$ ciclos ($42{,}9\%$) são consumidos por troca
 \label{fig:quantum}
 \end{figure}
 
-\subsection{Impacto da Sobrecarga de Troca de Contexto (\texttt{--ctx-cost})}
+\subsection{Impacto da Sobrecarga de Troca de Contexto (\texttt{-{}-ctx-cost})}
 No escalonamento preemptivo com Round-Robin (\texttt{RR}), o tamanho da fatia de tempo ($Q$) e a penalidade temporal por chaveamento de registradores ($\texttt{ctxCost}$) exercem papel determinante na eficiência útil da máquina.
 
-Em um teste unitário controlado com dois processos concorrentes, quantum restritivo ($Q = 3$ ciclos) e custo de chaveamento variando de $0$ a $10$ ciclos, quantificou-se a degradação temporal decorrente da sobrecarga de multiplexação, conforme a Tabela~\ref{tab:ctx_cost}:
+Em um teste unitário controlado com dois processos concorrentes, quantum restritivo ($Q = 3$ ciclos) e custo de chaveamento variando de $0$ a $10$ ciclos, quantificou-se a degradação temporal decorrente da sobrecarga de multiplexação, conforme a Tabela~\ref{tab:ctx_cost}. Esse ensaio isola o efeito do chaveamento e não representa uma carga representativa das baterias E1--E5:
 
 \begin{table}[h!]
 \centering
-\caption{Impacto do Custo de Troca de Contexto ($Q = 3$ ciclos)}
+\caption{Impacto do Custo de Troca de Contexto ($Q = 3$ ciclos; teste unitário isolado, fora das baterias E1--E5)}
 \label{tab:ctx_cost}
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{|c|c|c|c|c|}
@@ -478,7 +514,7 @@ Em um teste unitário controlado com dois processos concorrentes, quantum restri
 \hline
 0 ciclos  & 16 & 0  & 16 ciclos & $0.0\%$ \\
 2 ciclos  & 16 & 10 & 26 ciclos & $38.5\%$ \\
-5 ciclos  & 16 & 25 & 41 ciclos & $60.9\%$ \\
+5 ciclos  & 16 & 25 & 41 ciclos & $61.0\%$ \\
 10 ciclos & 16 & 50 & 66 ciclos & $75.8\%$ \\
 \hline
 \end{tabular}%
@@ -495,7 +531,7 @@ Os dados confirmam que um quantum excessivamente curto na presença de custos re
 \end{figure}
 
 \subsection{Comportamento da Memória Paginada (E4)}
-A bateria E4 varia a quantidade de quadros físicos disponíveis e compara as políticas FIFO e LRU. Para que o fatiamento de endereços seja efetivamente exercitado, a bateria usa \texttt{--offset-bits 3}, ou seja, páginas de $2^3 = 8$ palavras. Assim, cada um dos vinte processos ocupa várias páginas lógicas e a pressão sobre os quadros faz FIFO e LRU escolherem vítimas diferentes. A Tabela~\ref{tab:memoria} apresenta as médias dos três perfis de workload.
+A bateria E4 varia a quantidade de quadros físicos disponíveis e compara as políticas FIFO e LRU. Para que o fatiamento de endereços seja efetivamente exercitado, a bateria usa \texttt{-{}-offset-bits 3}, ou seja, páginas de $2^3 = 8$ palavras. Assim, cada um dos vinte processos ocupa várias páginas lógicas e a pressão sobre os quadros faz FIFO e LRU escolherem vítimas diferentes. A Tabela~\ref{tab:memoria} apresenta as médias dos três perfis de workload.
 
 \begin{table}[h!]
 \centering
@@ -518,7 +554,7 @@ A bateria E4 varia a quantidade de quadros físicos disponíveis e compara as po
 }
 \end{table}
 
-Com dois quadros, a média de faltas cai de $267{,}3$ (FIFO) para $202{,}3$ (LRU), redução de $24{,}3\%$; como cada falta custa $50$ ciclos, o tempo médio total cai de $14\,814$ para $11\,564$ ciclos ($-21{,}9\%$). A vantagem do LRU se concentra no perfil \textit{memory-bound}, cuja sequência de acessos tem localidade: com $4$ e $8$ quadros, o LRU mantém $192$ faltas, contra $220$ e $201$ do FIFO; com $16$ quadros a pressão cessa e ambos convergem para $192$ faltas. No perfil misto, a diferença aparece com dois quadros ($410$ faltas no FIFO contra $280$ no LRU). No perfil CPU-bound, o LRU chega a ser levemente pior com $2$ e $4$ quadros ($135$ contra $134$ e $131$ contra $125$ faltas), pois o padrão de acessos tem pouca reutilização e a manutenção da página mais recente não compensa a perda de localidade. Com $16$ quadros não há pressão suficiente e as duas políticas coincidem ($122{,}3$ faltas e $106{,}3$ substituições). Diferentemente do cenário de uma página por processo, agora as substituições e o tempo total dependem da política, como ilustra a Figura~\ref{fig:memoria}.
+Com dois quadros, a média de faltas cai de $267{,}3$ (FIFO) para $202{,}3$ (LRU), redução de $24{,}3\%$; como cada falta custa $50$ ciclos, o tempo médio total cai de $14\,814$ para $11\,564$ ciclos ($-21{,}9\%$). A vantagem do LRU se concentra no perfil \textit{memory-bound}, cuja sequência de acessos tem localidade: com $4$ e $8$ quadros, o LRU mantém $192$ faltas, contra $220$ e $201$ do FIFO; com $16$ quadros a pressão cessa e ambos convergem para $192$ faltas. No perfil misto, a diferença aparece com dois quadros ($410$ faltas no FIFO contra $280$ no LRU). No perfil CPU-bound, o LRU é levemente pior: com $2$ quadros, FIFO $134$ vs.\ LRU $135$ faltas; com $4$ quadros, FIFO $125$ vs.\ LRU $131$ faltas, pois o padrão de acessos tem pouca reutilização e a manutenção da página mais recente não compensa a perda de localidade. Com $16$ quadros não há pressão suficiente e as duas políticas coincidem ($122{,}3$ faltas e $106{,}3$ substituições). Diferentemente do cenário de uma página por processo, agora as substituições e o tempo total dependem da política, como ilustra a Figura~\ref{fig:memoria}.
 
 \begin{figure}[h!]
 \centering
@@ -532,7 +568,7 @@ A bateria E5 estende a análise de escalabilidade até $N = 8$ núcleos com os t
 
 \begin{table}[h!]
 \centering
-\caption{Escalabilidade com perfis de 20 jobs (E5)}
+\caption{Escalabilidade com perfis de 20 jobs (E5). $T_N$ é a média aritmética dos três perfis; $S_N$, $E_N$ e o throughput são médias das razões calculadas por perfil.}
 \label{tab:escalabilidade}
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{|c|c|c|c|c|}
@@ -548,7 +584,7 @@ A bateria E5 estende a análise de escalabilidade até $N = 8$ núcleos com os t
 }
 \end{table}
 
-O speedup permanece próximo do ideal até quatro núcleos ($3{,}78\times$) e cresce para $6{,}70\times$ com oito núcleos, com eficiência de $83{,}8\%$. A queda a partir de $N = 8$ reflete o limite de paralelismo dos lotes: com vinte processos e oito núcleos, a última rodada executa apenas quatro jobs, deixando parte dos núcleos ociosa. O throughput aumenta de $0{,}0090$ para $0{,}0598$ jobs por ciclo, um ganho de $6{,}6\times$. A Figura~\ref{fig:escalabilidade} compara o speedup obtido com o escalonamento ideal.
+O speedup permanece próximo do ideal até quatro núcleos ($3{,}78\times$) e cresce para $6{,}70\times$ com oito núcleos, com eficiência de $83{,}8\%$. A eficiência já recua de $100\%$ para $98{,}1\%$ em $N = 2$ e para $94{,}4\%$ em $N = 4$, com a queda mais acentuada em $N = 8$; isso reflete o limite de paralelismo dos lotes. Como os vinte jobs têm durações diferentes, a divisão em rodadas de $8+8+4$ é apenas uma aproximação: a ociosidade decorre do término desbalanceado dos jobs, que deixa parte dos núcleos sem trabalho na última rodada. O throughput aumenta de $0{,}0090$ para $0{,}0598$ jobs por ciclo, um ganho de $6{,}6\times$. Como $S_N$, $E_N$ e o throughput são médias de razões por perfil, eles não coincidem com $T_1/T_N$ nem com $20/T_N$ aplicados às médias da tabela (por exemplo, $2447/363 \approx 6{,}74$). O ponto $N = 1$ da Figura~\ref{fig:escalabilidade} corresponde ao baseline single-core usado no cálculo de speedup, de modo que a curva parte diretamente do sistema sequencial anterior e permite comparar os dois cenários; a figura também contrasta o speedup obtido com o escalonamento ideal.
 
 \begin{figure}[h!]
 \centering
@@ -562,7 +598,7 @@ O speedup permanece próximo do ideal até quatro núcleos ($3{,}78\times$) e cr
 
 O desenvolvimento do simulador multicore para a arquitetura RISC de 16 bits representou uma evolução arquitetural significativa em relação ao modelo anterior estritamente sequencial.
 
-Sob a ótica dos núcleos de processamento e execução (frente do Integrante A), os seguintes objetivos foram plenamente atingidos:
+Sob a ótica dos núcleos de processamento e execução, os seguintes objetivos foram plenamente atingidos:
 \begin{enumerate}
     \item \textbf{Desacoplamento e Endereçamento Lógico:} A Unidade de Controle foi purificada com a eliminação definitiva do deslocamento estático de $512$ palavras e de variáveis de estado globais, viabilizando que cada processo opere em seu próprio espaço de memória lógica via interface abstrata \texttt{IMemory}.
     \item \textbf{Precisão Temporal por Instrução:} O método de avanço \texttt{step()} passou a refletir fielmente o custo em ciclos de relógio, permitindo que cada núcleo e processo contabilizem de forma isolada e sem interferência suas instruções e ciclos de clock consumidos.
@@ -571,28 +607,37 @@ Sob a ótica dos núcleos de processamento e execução (frente do Integrante A)
     \item \textbf{Conformidade e Regressão:} A reprodução rigorosa dos ciclos de referência do baseline sequencial ($58$, $59$ e $73$ ciclos para os três programas de teste) ratificou a correção analítica e a integridade do sistema.
 \end{enumerate}
 
-Na frente de gerência de memória (Integrante B), a memória física compartilhada, as tabelas de páginas por processo, a MMU e as políticas FIFO/LRU foram integradas ao fluxo principal. O simulador passou a distinguir faltas, acertos e substituições, a cobrar 50 ciclos por carga de página e a preservar o isolamento entre espaços lógicos por meio de \texttt{SEGFAULT}. Os experimentos E4, com páginas de 8 palavras e processos multipágina, mostraram que o número de substituições acompanha a disponibilidade de quadros e que a política importa sob pressão: com dois quadros, o LRU reduziu a média de faltas de $267{,}3$ para $202{,}3$ e o tempo total em $21{,}9\%$.
+No que se refere à gerência de memória, a memória física compartilhada, as tabelas de páginas por processo, a MMU e as políticas FIFO/LRU foram integradas ao fluxo principal. O simulador passou a distinguir faltas, acertos e substituições, a cobrar 50 ciclos por carga de página e a preservar o isolamento entre espaços lógicos por meio de \texttt{SEGFAULT}. Os experimentos E4, com páginas de 8 palavras e processos multipágina, mostraram que o número de substituições acompanha a disponibilidade de quadros e que a política importa sob pressão: com dois quadros, o LRU reduziu a média de faltas de $267{,}3$ para $202{,}3$ e o tempo total em $21{,}9\%$.
 
-Na frente de escalonamento (Integrante C), a fila global com FCFS, SJN, RR e Prioridade, os modos preemptivo e não preemptivo e a cobrança de \texttt{ctxCost} apenas em trocas efetivas foram validados. Os experimentos E2 e E3 quantificaram a redução do retorno médio pelo SJN, a equivalência entre FCFS e RR não preemptivos e a degradação causada por quanta curtos: com $Q = 1$, $42{,}9\%$ do tempo total é gasto em trocas de contexto. A escalabilidade medida em E5 atingiu $6{,}70\times$ com oito núcleos.
+No que se refere ao escalonamento, a fila global com FCFS, SJN, RR e Prioridade, os modos preemptivo e não preemptivo e a cobrança de \texttt{ctxCost} apenas em trocas efetivas foram validados. Os experimentos E2 e E3 quantificaram a redução do retorno médio pelo SJN, a equivalência entre FCFS e RR não preemptivos e a degradação causada por quanta curtos: com $Q = 1$, $42{,}9\%$ do tempo total é gasto em trocas de contexto. A escalabilidade medida em E5 atingiu $6{,}70\times$ com oito núcleos.
 
 Como trabalhos futuros destacam-se a avaliação de \textit{thrashing} com cargas sintéticas mais agressivas e acessos não sequenciais; a comparação com políticas ótimas (por exemplo, \textit{working set} e relógio); a incorporação de políticas avançadas de escalonamento com envelhecimento (\textit{aging}) e de modelos de bloqueio por E/S; e a extensão do relógio lógico para escalonamento em tempo real. A coleta automatizada de métricas, traces e figuras fornece uma base reproduzível para essas extensões.
 
-\begin{thebibliography}{4}
+\begin{thebibliography}{9}
 
 \bibitem{silberschatz2018}
-A.~Silberschatz, P.~B. Galvin e G.~Gagne, \textit{Operating System Concepts}, 10ª~ed. Hoboken, NJ, EUA: Wiley, 2018.
+A.~Silberschatz, P.~B. Galvin e G.~Gagne, \textit{Operating System Concepts}, 10\textordfeminine~ed. Hoboken, NJ, EUA: Wiley, 2018.
 
 \bibitem{tanenbaum2015}
-A.~S. Tanenbaum e H.~Bos, \textit{Modern Operating Systems}, 4ª~ed. Upper Saddle River, NJ, EUA: Pearson, 2015.
+A.~S. Tanenbaum e H.~Bos, \textit{Modern Operating Systems}, 4\textordfeminine~ed. Upper Saddle River, NJ, EUA: Pearson, 2015.
 
 \bibitem{patterson2017}
-D.~A. Patterson e J.~L. Hennessy, \textit{Computer Organization and Design: The Hardware/Software Interface}, 5ª~ed. Cambridge, MA, EUA: Morgan Kaufmann, 2017.
+D.~A. Patterson e J.~L. Hennessy, \textit{Computer Organization and Design: The Hardware/Software Interface}, 5\textordfeminine~ed. Cambridge, MA, EUA: Morgan Kaufmann, 2017.
 
 \bibitem{pratica0}
 M.~P. da Silva, ``Especificação do Simulador: Arquitetura Computacional e Sistemas Operacionais -- Fase 1: Processamento em Lote e Arquitetura RISC (16-bits),'' CEFET-MG, Campus Divinópolis, 2026.
 
 \bibitem{pratica2}
 M.~P. da Silva, ``Especificação do Trabalho Final: Sistemas Operacionais Modernos,'' CEFET-MG, Campus Divinópolis, 2026.
+
+\bibitem{nachos}
+W.~A. Christopher, S.~J. Procter e T.~E. Anderson, ``The Nachos instructional operating system,'' in \textit{Proc. USENIX Winter Technical Conf.}, 1993, pp. 481--488.
+
+\bibitem{xv6}
+R. Cox, F. Kaashoek e R. Morris, \textit{xv6: A Simple, Unix-Like Teaching Operating System}, 2018.
+
+\bibitem{osp}
+G. Nutt, \textit{Operating Systems: A Modern Perspective}, 3\textordfeminine~ed. Boston, MA, EUA: Addison-Wesley, 2004.
 
 \end{thebibliography}
 
