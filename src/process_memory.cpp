@@ -68,3 +68,17 @@ const std::vector<uint16_t>& ProcessMemory::getStorage() const {
     return storage;
 }
 
+uint16_t ProcessMemory::rawRead(size_t index) const {
+    if (index >= limit) {
+        throw std::out_of_range("ProcessMemory::rawRead - indice fora do limite logico");
+    }
+    return storage[index];
+}
+
+void ProcessMemory::rawWrite(size_t index, uint16_t value) {
+    if (index >= limit) {
+        throw std::out_of_range("ProcessMemory::rawWrite - indice fora do limite logico");
+    }
+    storage[index] = value;
+}
+

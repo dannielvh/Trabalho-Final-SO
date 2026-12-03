@@ -120,6 +120,7 @@ uint32_t Core::step() {
     relogioLocal += cost;
     ciclosOcupados += cost;
     pcbAtual->tempoCPU += cost;
+    pcbAtual->instrucoesExecutadas++;
     instrucoes++;
 
     if (cpu.isHalted()) {

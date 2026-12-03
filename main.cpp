@@ -1,4 +1,7 @@
+#include "src/memory_system.hpp"
 #include "src/metrics_collector.hpp"
+#include "src/mmu.hpp"
+#include "src/output_report.hpp"
 #include "src/process_memory.hpp"
 #include "loader/parser.hpp"
 
@@ -160,15 +163,35 @@ std::vector<JobData> readJobs(const std::vector<std::string>& paths) {
     return jobs;
 }
 
-std::unique_ptr<Simulator> runJobs(const SimulatorConfig& config, const std::vector<JobData>& jobs) {
+struct RunResult {
+    std::unique_ptr<Simulator> simulator;
+    std::shared_ptr<MemorySystem> memory;
+};
+
+RunResult runJobs(const SimulatorConfig& config, const std::vector<JobData>& jobs) {
+    const size_t pageSize = static_cast<size_t>(1u) << config.offsetBits;
+
+    std::vector<std::shared_ptr<ProcessMemory>> backings;
+    backings.reserve(jobs.size());
+    size_t totalPages = 0;
+    for (const JobData& job : jobs) {
+        auto memory = std::make_shared<ProcessMemory>(ProcessMemory::DEFAULT_LOGICAL_SIZE);
+        memory->loadProgram(job.instrucoes, job.variaveis);
+        totalPages += (memory->size() + pageSize - 1) / pageSize;
+        backings.push_back(std::move(memory));
+    }
+
+    size_t frames = config.frames;
+    if (frames == 0) frames = std::max<size_t>(1, totalPages);
+    auto memorySystem = std::make_shared<MemorySystem>(frames, pageSize, config.replacement);
+
     auto simulator = std::make_unique<Simulator>(config);
     for (size_t i = 0; i < jobs.size(); ++i) {
         const JobData& job = jobs[i];
-        auto memory = std::make_shared<ProcessMemory>(ProcessMemory::DEFAULT_LOGICAL_SIZE);
-        memory->loadProgram(job.instrucoes, job.variaveis);
-
-        auto pcb = std::make_shared<PCB>(static_cast<int>(i) + 1, job.nomeArquivo);
-        pcb->memoria = std::move(memory);
+        const int pid = static_cast<int>(i) + 1;
+        auto pcb = std::make_shared<PCB>(pid, job.nomeArquivo);
+        memorySystem->registerProcess(pid, &pcb->tabelaPaginas, backings[i]);
+        pcb->memoria = std::make_shared<MMU>(memorySystem, pid);
         pcb->prioridade = job.prioridade;
         pcb->burst = (job.burst > 0) ? job.burst
                                        : static_cast<uint32_t>(job.instrucoes.size());
@@ -176,7 +199,21 @@ std::unique_ptr<Simulator> runJobs(const SimulatorConfig& config, const std::vec
         simulator->addProcess(std::move(pcb));
     }
     simulator->run();
-    return simulator;
+    return RunResult{std::move(simulator), std::move(memorySystem)};
+}
+
+void applyMemoryStats(SimulationMetrics& metrics, const MemoryStats& stats) {
+    metrics.pageFaults = stats.faults;
+    metrics.pageHits = stats.hits;
+    metrics.pageReplacements = stats.replacements;
+    metrics.pageFaultRate = stats.faultRate();
+    for (auto& process : metrics.processes) {
+        const auto found = stats.perProcess.find(process.pid);
+        if (found != stats.perProcess.end()) {
+            process.pageFaults = found->second.faults;
+            process.pageHits = found->second.hits;
+        }
+    }
 }
 
 std::string makeRunId() {
@@ -195,15 +232,18 @@ void printSummary(const SimulationMetrics& metrics, const SimulatorConfig& confi
               << " | retorno medio: " << metrics.averageTurnaround
               << " | espera media: " << metrics.averageWaiting
               << " | resposta media: " << metrics.averageResponse << '\n';
+    std::cout << "Memoria: frames=" << config.frames
+              << " offset_bits=" << static_cast<unsigned>(config.offsetBits)
+              << " repl=" << config.replacement
+              << " faltas=" << metrics.pageFaults
+              << " hits=" << metrics.pageHits
+              << " substituicoes=" << metrics.pageReplacements
+              << " taxa_faltas=" << metrics.pageFaultRate << '\n';
     for (const auto& core : metrics.cores) {
         std::cout << "Core " << core.coreId << ": ocupados=" << core.busyCycles
                   << " troca=" << core.contextSwitchCycles
                   << " utilizacao=" << core.utilization
                   << " eficiencia=" << core.efficiency << '\n';
-    }
-    if (config.frames > 0 || config.offsetBits != 8 || config.replacement != "fifo") {
-        std::cout << "Aviso: --frames/--offset-bits/--repl foram registrados, mas o backend de "
-                     "paginacao e substituicao ainda nao esta integrado.\n";
     }
 }
 
@@ -211,7 +251,7 @@ void printSummary(const SimulationMetrics& metrics, const SimulatorConfig& confi
 
 int main(int argc, char* argv[]) {
     if (argc == 2 && std::string(argv[1]) == "--capabilities") {
-        std::cout << "paging=0\nreplacement=0\nlogical_size=256\n";
+        std::cout << "paging=1\nreplacement=1\nlogical_size=256\n";
         return 0;
     }
 
@@ -220,28 +260,29 @@ int main(int argc, char* argv[]) {
         const std::vector<JobData> jobs = readJobs(options.jobs);
         const std::string runId = makeRunId();
 
-        auto simulator = runJobs(options.config, jobs);
-        const SimulationMetrics metrics = MetricsCollector::collect(*simulator);
+        RunResult run = runJobs(options.config, jobs);
+        SimulationMetrics metrics = MetricsCollector::collect(*run.simulator);
+        applyMemoryStats(metrics, run.memory->getStats());
 
         SimulatorConfig baselineConfig = options.config;
         baselineConfig.numCores = 1;
         baselineConfig.policy = SchedPolicy::FCFS;
         baselineConfig.preemptive = false;
         baselineConfig.ctxCost = 0;
-        auto baselineSimulator = runJobs(baselineConfig, jobs);
-        const SimulationMetrics baseline = MetricsCollector::collect(*baselineSimulator);
+        RunResult baselineRun = runJobs(baselineConfig, jobs);
+        SimulationMetrics baseline = MetricsCollector::collect(*baselineRun.simulator);
+        applyMemoryStats(baseline, baselineRun.memory->getStats());
 
-        std::string notes;
-        if (options.config.frames > 0 || options.config.offsetBits != 8 ||
-            options.config.replacement != "fifo") {
-            notes = "configuracao de memoria registrada; backend paginado pendente de integracao";
-        }
+        const std::string notes = "paginacao ativa; faltas de pagina custam 50 ciclos";
+
+        SimulatorConfig effectiveConfig = options.config;
+        if (effectiveConfig.frames == 0) effectiveConfig.frames = run.memory->frames();
 
         MetricsCollector::writeLog("log/" + runId + ".log", runId, options.experiment,
-                                   options.workload, options.config, metrics, baseline);
-        MetricsCollector::writeTrace(options.tracePath, *simulator);
+                                   options.workload, effectiveConfig, metrics, baseline);
+        MetricsCollector::writeTrace(options.tracePath, *run.simulator);
         MetricsCollector::appendCsv(options.outputCsv, runId, options.experiment,
-                                    options.workload, options.config, metrics,
+                                    options.workload, effectiveConfig, metrics,
                                     baseline, "completed", notes);
 
         std::cout << "Simulador RISC 16-bits | " << runId << '\n'
@@ -250,7 +291,12 @@ int main(int argc, char* argv[]) {
                   << " | modo: " << (options.config.preemptive ? "preemptivo" : "nao-preemptivo")
                   << " | quantum: " << options.config.quantum
                   << " | custo de troca: " << options.config.ctxCost << '\n';
-        printSummary(metrics, options.config);
+        if (options.experiment == "manual") {
+            writeBatchReport(std::cout, run.simulator->getProcesses(), run.memory->getStats());
+            saveBatchReport("output.dat", run.simulator->getProcesses(),
+                            run.memory->getStats(), true);
+        }
+        printSummary(metrics, effectiveConfig);
         std::cout << "CSV: " << options.outputCsv
                   << " | log: log/" << runId << ".log"
                   << " | trace: " << options.tracePath << '\n';

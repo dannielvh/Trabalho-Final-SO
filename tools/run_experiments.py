@@ -16,9 +16,12 @@ CSV_FIELDS = [
     "run_id", "experiment", "workload", "cores", "scheduler", "preemptive",
     "quantum", "ctx_cost", "frames", "offset_bits", "replacement", "memory_backend",
     "jobs_total", "jobs_completed", "total_cycles", "cpu_cycles", "context_switch_cycles",
+    "page_faults", "page_hits", "page_fault_rate", "page_replacements",
     "throughput_jobs_per_cycle", "avg_turnaround_cycles", "avg_waiting_cycles",
     "avg_response_cycles", "avg_core_utilization", "avg_core_efficiency", "baseline_cycles",
-    "baseline_cpu_cycles", "baseline_context_switch_cycles", "baseline_throughput_jobs_per_cycle",
+    "baseline_cpu_cycles", "baseline_context_switch_cycles",
+    "baseline_page_faults", "baseline_page_hits", "baseline_page_fault_rate",
+    "baseline_page_replacements", "baseline_throughput_jobs_per_cycle",
     "baseline_avg_turnaround_cycles", "baseline_avg_waiting_cycles", "baseline_avg_response_cycles",
     "baseline_avg_core_utilization", "baseline_avg_core_efficiency",
     "speedup_vs_baseline", "parallel_efficiency",
@@ -51,8 +54,8 @@ def main() -> int:
     paging_available = "paging=1" in capability.splitlines()
     if not paging_available:
         raise SystemExit(
-            "Experimentos cancelados sem gerar resultados: E4 depende do backend paginado "
-            "com FIFO/LRU, que ainda nao esta integrado. Execute novamente depois da integracao de B."
+            "Experimentos cancelados sem gerar resultados: E4 exige o backend paginado "
+            "com FIFO/LRU. Recompile o simulador e verifique ./simulador --capabilities."
         )
 
     output = args.output if args.output.is_absolute() else (ROOT / args.output)
@@ -68,7 +71,8 @@ def main() -> int:
 
     def run(profile: str, experiment: str, cores: int, scheduler: str,
             preemptive: bool = False, quantum: int = 10, ctx_cost: int = 0,
-            frames: int | None = None, replacement: str | None = None) -> None:
+            frames: int | None = None, replacement: str | None = None,
+            offset_bits: int | None = None) -> None:
         nonlocal run_count, last_trace
         files = workload_files(profile)
         if not files:
@@ -82,10 +86,14 @@ def main() -> int:
             command.extend(["--frames", str(frames)])
         if replacement is not None:
             command.extend(["--repl", replacement])
+        if offset_bits is not None:
+            command.extend(["--offset-bits", str(offset_bits)])
         mode = "preemptive" if preemptive else "nonpreemptive"
         trace_name = f"{experiment}_{profile}_c{cores}_{scheduler}_{mode}_q{quantum}_ctx{ctx_cost}"
         if frames is not None:
             trace_name += f"_f{frames}_{replacement or 'fifo'}"
+        if offset_bits is not None:
+            trace_name += f"_ob{offset_bits}"
         last_trace = ROOT / "log" / "traces" / f"{trace_name}.csv"
         command.extend(["--trace", str(last_trace)])
         result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
@@ -113,10 +121,13 @@ def main() -> int:
             for quantum in (1, 2, 4, 8, 16):
                 run(profile, "E3", cores, "rr", True, quantum=quantum, ctx_cost=2)
 
+    # offset-bits menor que 8 torna os processos multipágina, permitindo que
+    # FIFO e LRU tomem decisões diferentes sob pressão de quadros.
     for profile in profiles:
         for frames in (2, 4, 8, 16):
             for replacement in ("fifo", "lru"):
-                run(profile, "E4", 1, "fcfs", frames=frames, replacement=replacement)
+                run(profile, "E4", 1, "fcfs", frames=frames, replacement=replacement,
+                    offset_bits=3)
 
     for profile in profiles:
         for cores in (1, 2, 4, 8):

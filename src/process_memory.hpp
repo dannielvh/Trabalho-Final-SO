@@ -43,6 +43,9 @@ public:
     void reset();
     size_t size() const;
     const std::vector<uint16_t>& getStorage() const;
+
+    uint16_t rawRead(size_t index) const;
+    void rawWrite(size_t index, uint16_t value);
 };
 
 #endif // PROCESS_MEMORY_HPP
