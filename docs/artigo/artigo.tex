@@ -54,7 +54,7 @@ make                   # compila o simulador
 make test              # 12 suites de teste
 sh run_experiments.sh  # E1-E5: CSV/figs
 \end{verbatim}
-Para uma execução manual, basta \texttt{./simulador --help} ou, por exemplo, \texttt{./simulador --cores 2 --sched rr --preemptive --quantum 4 --ctx-cost 2}.
+Para uma execução manual, basta \texttt{./simulador --help} ou, por exemplo, \texttt{./simulador -{}-cores 2 -{}-sched rr -{}-preemptive -{}-quantum 4 -{}-ctx-cost 2}
 
 O restante do documento está organizado em fundamentação teórica, arquitetura multicore, gerência de memória, escalonamento, metodologia experimental, resultados e conclusão.
 
@@ -75,7 +75,7 @@ O escalonador mantém uma fila global de prontos e seleciona, para cada núcleo,
     \item \textbf{Prioridade}: escolhe o processo de maior prioridade numérica; empates são resolvidos pela ordem de chegada.
 \end{itemize}
 
-No modo não preemptivo, o processo executa até \texttt{HALT} ou até uma operação de bloqueio. No modo preemptivo com quantum, o núcleo interrompe o processo quando o quantum expira e devolve o PCB à fila de prontos. O custo de troca é contabilizado no relógio local do núcleo e no PCB do processo que sofre a troca.
+No modo não preemptivo, o processo permanece em execução até atingir a instrução `HALT`. Em sistemas operacionais que modelam operações de entrada e saída, também podem ocorrer bloqueios durante a execução; entretanto, esse mecanismo não está implementado na versão atual do simulador. No modo preemptivo com quantum, o núcleo interrompe o processo quando o quantum expira e devolve o PCB à fila de prontos. O custo de troca é contabilizado no relógio local do núcleo e nas métricas de escalonamento.
 
 \subsection{Memória Virtual e Paginação}
 A memória virtual separa o espaço de endereçamento lógico de cada processo da memória física compartilhada. O espaço lógico é dividido em páginas de tamanho $2^{\text{offsetBits}}$ palavras; a memória física é dividida em quadros do mesmo tamanho. A tabela de páginas de cada processo mapeia páginas lógicas para quadros físicos e registra os bits de validade e de modificação (\textit{dirty}). Embora o texto introdutório da especificação use a expressão ``memória segmentada'', o modelo formal da Seção~2 (bloco mais deslocamento) corresponde à paginação de tamanho fixo; a implementação adota esse modelo \cite{pratica2}.
@@ -146,6 +146,8 @@ O suporte à multiprogramação preemptiva exige a preservação atômica do est
     \item \textbf{Mapeamento de Memória:} Instância da tabela de páginas (\texttt{PageTable}), permitindo à Unidade de Gerenciamento de Memória (MMU) traduzir blocos lógicos para quadros físicos na memória principal.
     \item \textbf{Métricas e Escalonamento:} Prioridade estática, estimativa de \textit{burst}, instantes de chegada ($t_{\text{chegada}}$), primeira execução ($t_{\text{primeira}}$), término ($t_{\text{término}}$), ciclos úteis de CPU ($T_{\text{cpu}}$) e contador de trocas de contexto sofridas ($N_{\text{trocas}}$).
 \end{itemize}
+
+Embora o estado BLOQUEADO esteja previsto na máquina de estados do PCB, a implementação atual não contempla operações de entrada e saída que provoquem o bloqueio de processos, nem mecanismos de interrupção ou despertar associados à conclusão dessas operações. Assim, durante as execuções avaliadas, os processos transitam entre os estados NOVO, PRONTO, EXECUTANDO e TERMINADO, sem utilizar efetivamente o estado BLOQUEADO. Essa simplificação está relacionada ao modelo de cargas sintéticas adotado, que não inclui eventos de bloqueio por E/S.
 
 \subsection{Unidade de Processamento: O Núcleo (\texttt{Core})}
 Cada núcleo do processador é modelado pela classe \texttt{Core}, composta por:
@@ -410,6 +412,8 @@ Observa-se que, com $N = 2$ núcleos, o tempo total cai de $190$ para $131$ cicl
 \subsection{Políticas de Escalonamento (E2)}
 A bateria E2 cruza as quatro políticas com os modos preemptivo e não preemptivo, usando $Q = 4$ ciclos e \texttt{ctxCost} $= 2$ ciclos. A Tabela~\ref{tab:politicas} apresenta as médias dos três perfis de vinte jobs com dois núcleos.
 
+Os valores apresentados na Tabela III correspondem à média aritmética dos resultados obtidos nos três perfis de workload avaliados: CPU-bound, memory-bound e misto, cada um composto por vinte jobs. Para cada política e modo de escalonamento, os resultados individuais de cada perfil são consolidados e, em seguida, calcula-se a média entre os três perfis. Dessa forma, os valores apresentados representam o comportamento médio das políticas diante dos diferentes padrões de carga considerados no experimento.
+
 \begin{table}[htbp]
 \centering
 \caption{Políticas de escalonamento com 2 núcleos ($Q = 4$, \texttt{ctxCost} $= 2$; médias dos três perfis)}
@@ -450,7 +454,7 @@ Misto        & Core 1 & 79{,}3\% & 79{,}5\% \\
 \end{tabular}
 \end{table}
 
-No modo não preemptivo, FCFS e RR são equivalentes, pois não há expiração de quantum; as diferenças de $3$ ciclos (Prioridade) e de $17$ ciclos (SJN) em relação ao FCFS decorrem apenas da ordem de despacho dos jobs aos núcleos, que altera o desbalanceamento ao final do lote. O SJN reduz o retorno médio de $696{,}6$ para $614{,}2$ ciclos e a espera média de $574{,}3$ para $491{,}9$ ciclos ao escalonar primeiro os processos com menor \texttt{burst}. No modo preemptivo, FCFS passa a se comportar como RR, já que o processo interrompido retorna ao fim da fila FIFO. O SJN continua com o menor retorno médio ($662{,}0$ ciclos) e gera menos da metade dos ciclos de troca do RR ($208$ contra $748$), enquanto a Prioridade ocupa posição intermediária. A preempção eleva o tempo total em até $25{,}6\%$ no RR, mostrando que o ganho de responsividade tem custo quando o quantum é curto. A Tabela~\ref{tab:core_metrics} detalha a utilização e a eficiência de cada núcleo no RR preemptivo com dois núcleos; a eficiência inferior a $100\%$ reflete os ciclos consumidos por troca de contexto. A Figura~\ref{fig:escalonamento} resume o retorno médio por política e modo.
+No modo não preemptivo, FCFS e RR são equivalentes, pois não há expiração de quantum; as diferenças de $3$ ciclos (Prioridade) e de $17$ ciclos (SJN) em relação ao FCFS decorrem apenas da ordem de despacho dos jobs aos núcleos, que altera o desbalanceamento ao final do lote. O SJN reduz o retorno médio de $696{,}6$ para $614{,}2$ ciclos e a espera média de $574{,}3$ para $491{,}9$ ciclos ao escalonar primeiro os processos com menor \texttt{burst}. Na implementação adotada, FCFS preemptivo e Round Robin (RR) preemptivo apresentam comportamento operacional equivalente. Em ambas as políticas, quando o quantum é atingido, o processo em execução é interrompido e devolvido ao final da fila global FIFO de prontos, permitindo que outro processo seja selecionado. Como não há distinção adicional no tratamento da preempção entre essas duas políticas, ambas produzem a mesma ordem de escalonamento e, consequentemente, os mesmos resultados para os parâmetros avaliados. Essa equivalência é específica à semântica implementada no simulador. O SJN continua com o menor retorno médio ($662{,}0$ ciclos) e gera menos da metade dos ciclos de troca do RR ($208$ contra $748$), enquanto a Prioridade ocupa posição intermediária. A preempção eleva o tempo total em até $25{,}6\%$ no RR, mostrando que o ganho de responsividade tem custo quando o quantum é curto. A Tabela~\ref{tab:core_metrics} detalha a utilização e a eficiência de cada núcleo no RR preemptivo com dois núcleos; a eficiência inferior a $100\%$ reflete os ciclos consumidos por troca de contexto. A Figura~\ref{fig:escalonamento} resume o retorno médio por política e modo.
 
 \begin{figure}[htbp]
 \centering
@@ -466,7 +470,7 @@ No modo não preemptivo, FCFS e RR são equivalentes, pois não há expiração 
 \FloatBarrier
 
 \subsection{Sensibilidade ao Quantum (E3)}
-A bateria E3 mantém RR preemptivo com \texttt{ctxCost} $= 2$ ciclos e varia o quantum de $1$ a $16$ ciclos. A Tabela~\ref{tab:quantum} mostra o efeito sobre o tempo total e sobre os ciclos gastos em troca de contexto.
+A bateria E3 mantém RR preemptivo com \texttt{ctxCost} $= 2$ ciclos e varia o quantum de $1$ a $16$ ciclos. A Tabela~\ref{tab:quantum} mostra o efeito sobre o tempo total e sobre os ciclos gastos em troca de contexto. Assim como em E2, os valores da Tabela V representam as médias aritméticas dos resultados obtidos nos três perfis de workload. As porcentagens de sobrecarga por troca de contexto são calculadas pela razão entre a média dos ciclos de troca e a média dos ciclos totais para cada quantum, multiplicada por 100. Portanto, para Q = 1, a sobrecarga corresponde a 1840,7 / 4288, resultando em aproximadamente 42,9\%; para Q = 16, corresponde a 230,7 / 2678, aproximadamente 8,6\%. Esses percentuais são calculados a partir das médias apresentadas na tabela, e não pela média das porcentagens individuais de cada perfil.
 
 \begin{table}[htbp]
 \centering
